@@ -66,12 +66,24 @@ internal static class GameDiscovery
                 {
                     if (p.MainWindowHandle == IntPtr.Zero || p.Id == Environment.ProcessId) continue;
                     var path = p.MainModule?.FileName;
-                    if (path != null) list.Add(new GameRule(string.IsNullOrWhiteSpace(p.MainWindowTitle) ? p.ProcessName : p.MainWindowTitle, path));
+                    if (path != null)
+                    {
+                        string title=string.IsNullOrWhiteSpace(p.MainWindowTitle)?p.ProcessName:p.MainWindowTitle;
+                        string? marker=null;
+                        if(IsJava(path))
+                        {
+                            var args=Arguments(p.Id);
+                            marker=args.FirstOrDefault(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient");
+                            int jar=Array.IndexOf(args,"-jar");
+                            if(marker==null&&jar>=0&&jar+1<args.Length&&args[jar+1].EndsWith(".jar",StringComparison.OrdinalIgnoreCase))marker=args[jar+1];
+                        }
+                        list.Add(new GameRule(title,path,marker));
+                    }
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
             }
         }
-        return list.DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToList();
+        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument)).OrderBy(x=>x.Name).ToList();
     }
     internal static List<GameRule> Installed()
     {

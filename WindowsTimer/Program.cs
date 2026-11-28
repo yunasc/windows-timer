@@ -178,11 +178,13 @@ internal sealed class Dashboard : Window
     {
         if(!Authorized())return;
         status.Text="Scanning installed shortcuts, registry and running windows...";
-        var candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToArray());
+        GameRule[] candidates;
+        try{candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument)).OrderBy(x=>x.Name).ToArray());}
+        catch(Exception ex){status.Text="Discovery failed: "+ex.Message;return;}
         if(!Authorized())return;
         var w=new Window{Title="Game candidates — verify actual game, not launcher",Owner=this,Width=780,Height=520,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var p=new DockPanel{Margin=new Thickness(12)};
-        var list=new ListBox{ItemsSource=candidates.Select(x=>x.Name+"  |  "+x.Path).ToArray()};
+        var list=new ListBox{ItemsSource=candidates.Select(x=>x.Name+"  |  "+x.Path+(x.JavaArgument==null?"":"  |  "+x.JavaArgument)).ToArray()};
         var b=new Button{Content="Approve selected candidate",Margin=new Thickness(0,10,0,0)};DockPanel.SetDock(b,Dock.Bottom);p.Children.Add(b);p.Children.Add(list);w.Content=p;b.Click+=(_,_)=>{if(list.SelectedIndex>=0)w.DialogResult=true;};
         if(w.ShowDialog()==true&&Authorized())Approve(candidates[list.SelectedIndex]);
     }
@@ -193,7 +195,7 @@ internal sealed class Dashboard : Window
         string? marker=null;
         if(GameDiscovery.IsJava(candidate.Path))
         {
-            marker=PromptText("Java: exact unique main class or JAR argument (no tokens)");
+            marker=PromptText("Java: exact unique main class or JAR argument (no tokens)",candidate.JavaArgument??"");
             if(string.IsNullOrWhiteSpace(marker)||!Authorized())return;
             if(marker.StartsWith("-")||marker.Length<5||!(marker.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||marker.Contains('.'))){status.Text="Choose a distinctive class name or JAR argument.";return;}
         }
@@ -212,7 +214,7 @@ internal sealed class Dashboard : Window
         lastTick=Native.Now();lastWall=DateTimeOffset.UtcNow;wasCharging=false;transient="";endUntil=TimeSpan.Zero;
         if(!Save())return;Refresh();status.Text="Session started.";
     }
-    private GameRule? Foreground(IntPtr hwnd,TimeSpan now)
+    private GameRule? MatchForeground(IntPtr hwnd,TimeSpan now)
     {
         Native.GetWindowThreadProcessId(hwnd,out uint pid);
         if(pid==0)return null;
@@ -228,7 +230,7 @@ internal sealed class Dashboard : Window
         if(parentUnlocked&&(!Authorized()||locked))LockParent();
         if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;return;}
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;overlay.Hide();return;}
-        var hwnd=Native.GetForegroundWindow();var fg=Foreground(hwnd,now);
+        var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
         if(fg!=previousForeground){suppressedUntilLeave=false;blockedGame=null;blockedWindow=IntPtr.Zero;overtimeActive=false;previousForeground=fg;}
         var day=Today();
         if(state.Active==null)
