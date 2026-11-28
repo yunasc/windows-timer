@@ -51,9 +51,40 @@
   <Style TargetType="{x:Type PasswordBox}">
     <Setter Property="Padding" Value="8,6"/><Setter Property="MinHeight" Value="40"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
   </Style>
+  <!-- Flat combo box: the stock Aero2 template paints a grey gradient and ignores Background. -->
   <Style TargetType="{x:Type ComboBox}">
-    <Setter Property="MinHeight" Value="36"/><Setter Property="Padding" Value="9,6"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="MinHeight" Value="36"/><Setter Property="Padding" Value="10,6,34,6"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value><ControlTemplate TargetType="{x:Type ComboBox}">
+        <Grid>
+          <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+            <ToggleButton.Template><ControlTemplate TargetType="{x:Type ToggleButton}">
+              <Border x:Name="Box" Background="White" BorderBrush="{StaticResource ControlBorder}" BorderThickness="1" CornerRadius="6">
+                <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource ControlMuted}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,13,0"/>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8FA3B8"/></Trigger>
+                <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource ControlAccent}"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate></ToggleButton.Template>
+          </ToggleButton>
+          <ContentPresenter IsHitTestVisible="False" Margin="{TemplateBinding Padding}" HorizontalAlignment="Left" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
+          <Border x:Name="Focus" CornerRadius="7" Margin="-2" BorderBrush="#6E9FD6" BorderThickness="2" Visibility="Collapsed" IsHitTestVisible="False"/>
+          <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+            <Border Background="White" BorderBrush="{StaticResource ControlBorder}" BorderThickness="1" CornerRadius="6" Margin="0,4,0,0" Padding="0,4" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+              <ScrollViewer SnapsToDevicePixels="True"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+            </Border>
+          </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value>
+    </Setter>
   </Style>
+  <Style TargetType="{x:Type ComboBoxItem}"><Setter Property="Padding" Value="10,7"/></Style>
   <Style TargetType="{x:Type CheckBox}">
     <Setter Property="Margin" Value="0,6,0,6"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="8,0,0,0"/>
   </Style>
