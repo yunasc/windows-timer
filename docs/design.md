@@ -1,5 +1,7 @@
 # Design: gaming sessions
 
+> Historical initial design notes. Some prototype limitations listed below have since been addressed. For current behavior see [parent controls](parent-controls.md), [installation](installation.md) and [build/testing](build.md).
+
 ## Product and child experience
 The child sees the agreed duration before starting. Avoid shame, surprise and loud alarms. Half-time notification is informational; 10 minutes prompts a final match; 5 minutes shows a persistent orange perimeter and readable timer; 1 minute red and save reminder; 10 seconds optionally modulates red opacity at 0.5 Hz, no strobe, static by default. Never rely on color alone. Warnings must not steal focus or consume clicks. At expiration use a calm message and the predetermined action. Any grace period must be explicit, bounded and logged; no automatic indefinite extensions. Offer finish-early. Parent settings in production need OS-authenticated access; prototype controls are deliberately unrestricted.
 

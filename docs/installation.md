@@ -1,0 +1,59 @@
+# Installation and user guide
+
+[Back to README](../README.md)
+
+## Install on Windows
+
+Windows 10 or 11, x64. No separate .NET installation or administrator privileges are required for normal use. Windows Timer is currently a portable executable, not an MSI or setup wizard.
+
+1. [Download the latest WindowsTimer.exe](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer.exe).
+2. In File Explorer, enter `%LOCALAPPDATA%\Programs` in the address bar (create the Programs folder under LocalAppData if it does not exist). Create a folder named `WindowsTimer`.
+3. Move the downloaded file into that folder. Keep the filename `WindowsTimer.exe` so automatic updates can replace it.
+4. Double-click the executable. Create a parent PIN of 6–12 digits and repeat it to confirm.
+
+The file is currently unsigned. Windows may show a SmartScreen warning. Verify that it came from this project's GitHub Releases and optionally compare its SHA-256 with the checksum published there. Do not ignore a security warning if the file or its origin is unexpected.
+
+## Set up gaming limits
+
+Open **Parent access** using your PIN. Choose daily, weekly and session limits, then choose the timing mode:
+
+- **Foreground game time:** only approved games in the foreground consume the session allowance. Switching between approved games does not reset it.
+- **Manual timer:** elapsed awake, unlocked time counts regardless of the foreground application.
+
+Use **Discover games** or **Browse executable** to approve the actual game process, rather than its launcher. Java games may need a distinct main class or JAR argument. Enable **Auto-start approved games** to start a session automatically when an approved game comes into focus. Alternatively, select a game and press **Start**.
+
+Select the expiration action: Warn only, Minimize, Close, or Force terminate. Force termination may lose unsaved progress. Save settings. You can optionally enable sound, a gentle final pulse, and the full-screen end notice.
+
+Warnings appear at half-time and near the end. Once a session expires or is finished early, a new one requires **Allow next session** in Parent settings or the next local day. Remaining daily and weekly limits still apply. The week begins on Monday.
+
+The notice does not lock the entire computer. Other applications remain usable; when an approved game returns to the foreground, the configured restriction applies again while its hold or budget limit remains. Warn only does not stop play.
+
+## Track activity without restrictions
+
+For personal use, open Parent settings, turn off **Enforce limits**, leave **Track entertainment** enabled, and save. Windows Timer records recognized foreground entertainment activity independently of the session timer.
+
+Minecraft Java/Bedrock, Roblox, Battlefield 2142, Steam installations and explicitly approved games can be recognized. For custom builds, use **Add custom build folder (statistics)** to group binaries in a dedicated directory. These folder rules do not authorize process termination.
+
+YouTube tracking is optional and estimated from the active browser window title. It cannot reliably distinguish paused video from playback. Video titles, URLs and browsing history are not saved. YouTube can optionally share the controlled time budget; only warnings are applied to the browser.
+
+## Keep the app running
+
+Use **To tray** or close the main window to hide it. Double-click the tray icon to reopen it. Enable **Start with Windows** in Parent settings and save if you want tracking to start automatically at login. To exit the application, use the parent-protected tray or dashboard action.
+
+The app cannot track time while it is not running. Lock and sleep periods do not count as gameplay. Activity statistics and settings are local to the Windows user account.
+
+## Updates
+
+Automatic updates are enabled by default. Windows Timer checks public GitHub Releases while idle, verifies the downloaded file against its SHA-256 digest, and replaces and restarts the executable outside an active timer session or recognized entertainment activity. The old executable is retained as `WindowsTimer.exe.backup`.
+
+You can also use **Check for updates** in Parent settings. If an update fails, exit the application and manually replace the executable with a fresh download. Keep its original filename and writable folder. Settings, PIN and statistics are stored separately and survive executable replacement.
+
+Version 0.0.1 used an optional GitHub token. The repository is now public; if an obsolete token causes an update error, clear it in the old settings or update manually once.
+
+## Uninstall
+
+Disable **Start with Windows**, save, and exit through Parent access. Delete the executable folder. To also remove all stored settings, PIN, statistics and staged updates, delete `%LOCALAPPDATA%\WindowsTimer` (this is irreversible; back it up first if needed). If you configured the old release with a GitHub token, remove its `WindowsTimer.GitHubReleaseRead` entry from Windows Credential Manager.
+
+## Important limits
+
+This is not a tamper-proof parental-control service. The same Windows user can stop the process or modify its local files. Unknown games require recognition or registration; an elevated game can refuse a close request. Exclusive fullscreen, multiple displays and anti-cheat compatibility vary. See [technical documentation](parent-controls.md) for details.
