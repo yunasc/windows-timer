@@ -26,6 +26,9 @@ Check(state.Left(saturday)==0 && state.WeekUsed(saturday)==480*60, "weekly exhau
 state.Record(saturday,"Game B",120,true);
 Check(state.Used(saturday)==82*60 && state.Left(saturday)==0 && state.OvertimeDays[WindowsTimer.AppState.Key(saturday)]==120,"overtime tracked without budget");
 Check(state.Left(monday.AddDays(7))==90*60, "next week reset");
+var overtime=new WindowsTimer.AppState{DailyMinutes=60,WeeklyMinutes=120};
+overtime.Charge(monday,"Game",3600);overtime.Record(monday,"Game",1800,true);
+Check(overtime.Used(monday)==5400&&overtime.BudgetUsed(monday)==3600&&overtime.Left(monday.AddDays(1))==3600,"overtime does not consume tomorrow's weekly budget");
 var restored=System.Text.Json.JsonSerializer.Deserialize<WindowsTimer.AppState>(System.Text.Json.JsonSerializer.Serialize(state))!;
 Check(restored.Left(saturday)==0 && restored.PerGame["Game B"]==82*60,"budget survives restart");
 restored.Active=new(){Started=DateTimeOffset.UtcNow,BudgetSeconds=3600,UsedSeconds=1380};
@@ -81,3 +84,20 @@ Reject(metadata("v0.0.2","sha256:bad",100),"reject bad release digest");
 Reject(metadata("v0.0.2",goodHash,0),"reject empty release");
 Reject(metadata("v0.0.2",goodHash,300000001),"reject oversize release");
 Reject(metadata("v0.0.2-beta",goodHash,100),"reject invalid release version");
+
+var stateDir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WindowsTimer-recovery-"+Guid.NewGuid());
+try
+{
+    var path=System.IO.Path.Combine(stateDir,"state.json");var store=new WindowsTimer.StateStore(path);
+    var enrolled=new WindowsTimer.AppState();enrolled.SetPin("654321");enrolled.Hold(monday,"Close");store.Save(enrolled);
+    enrolled.DailyMinutes=77;store.Save(enrolled);
+    System.IO.File.WriteAllText(path,"{broken");
+    var recovered=store.Load();
+    Check(recovered.Hash==enrolled.Hash&&recovered.Held(monday)&&recovered.DailyMinutes==60,"corrupt primary recovers previous PIN and hold");
+    recovered.DailyMinutes=80;store.Save(recovered);
+    System.IO.File.Delete(path);
+    Check(store.Load().Hash==enrolled.Hash,"missing primary recovers PIN");
+    System.IO.File.WriteAllText(path,"{}");System.IO.File.WriteAllText(path+".bak","null");
+    try{store.Load();throw new Exception("corrupt state must fail closed");}catch(System.IO.InvalidDataException){Check(true,"both invalid fail closed without PIN reset");}
+}
+finally{if(System.IO.Directory.Exists(stateDir))System.IO.Directory.Delete(stateDir,true);}

@@ -2,6 +2,11 @@ name: Release
 on:
   push:
     branches: [main]
+    paths:
+      - "WindowsTimer/**"
+      - "TimerCore/**"
+      - "TimerCore.Tests/**"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 permissions:
   contents: write

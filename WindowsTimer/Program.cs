@@ -23,8 +23,25 @@ internal static class Program
         if(Updater.TryApply(args))return;
         using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
         if (!first) return;
-        try { new Application().Run(new Dashboard()); }
-        catch (Exception e) { MessageBox.Show("Windows Timer cannot start: " + e.Message); }
+        try
+        {
+            Updater.Cleanup();
+            var app=new Application();
+            app.DispatcherUnhandledException+=(_,e)=>{Log(e.Exception);e.Handled=true;};
+            app.Run(new Dashboard());
+        }
+        catch(Exception e){Log(e);MessageBox.Show("Windows Timer cannot start: "+e.Message);}
+    }
+    internal static void Log(Exception e)
+    {
+        try
+        {
+            var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer");
+            Directory.CreateDirectory(dir);var file=Path.Combine(dir,"errors.log");
+            if(File.Exists(file)&&new FileInfo(file).Length>1_000_000)File.Move(file,file+".old",true);
+            File.AppendAllText(file,DateTimeOffset.Now.ToString("O")+" "+e+Environment.NewLine);
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){} 
     }
 }
 
@@ -116,7 +133,15 @@ internal sealed class Dashboard : Window
         if(state.Active!=null) status.Text="Restored session. Time while the app was closed was not charged.";
         else status.Text="Select an approved game or wait for auto-start.";
         Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
-        timer.Tick+=(_,_)=>Tick();if(!smokeMode)timer.Start();
+        timer.Tick+=(_,_)=>{
+            try{Tick();}
+            catch(Exception e)
+            {
+                Program.Log(e);wasCharging=false;overtimeActive=false;previousActivity=null;cachedPid=0;cachedRule=null;
+                status.Text="Monitoring error; retrying. See errors.log.";
+                overlay.Hide();
+            }
+        };if(!smokeMode)timer.Start();
     }
     private static TextBlock Heading(string s)=>new(){Text=s,FontSize=20,Foreground=Brushes.White,Margin=new Thickness(0,16,0,6)};
     private static Button Button(string s,Action a){var b=new Button{Content=s,Padding=new Thickness(12,7,12,7)};b.Click+=(_,_)=>a();return b;}
@@ -272,8 +297,17 @@ internal sealed class Dashboard : Window
         if(pid==0){activityPath=null;activityAppId=null;minecraftJava=false;cachedPid=0;return null;}
         if(cachedPid==(int)pid&&now<cacheUntil)return cachedRule;
         cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;activityPath=null;activityAppId=null;minecraftJava=false;
-        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));activityAppId=GameDiscovery.AppId(p.Id);activityPath=p.MainModule?.FileName;
-            if(activityPath!=null&&GameDiscovery.IsJava(activityPath))minecraftJava=GameDiscovery.Arguments(p.Id).Any(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient");}
+        try
+        {
+            var identity=Native.Identity((int)pid);
+            if(identity==null)return null;
+            activityPath=identity.Value.Path;activityAppId=GameDiscovery.AppId((int)pid);
+            bool java=GameDiscovery.IsJava(activityPath);
+            var args=java?GameDiscovery.CachedArguments((int)pid,identity.Value.Created):null;
+            if(java&&args==null)cacheUntil=now+TimeSpan.FromMilliseconds(250);
+            cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.MatchesIdentity(g,activityPath,activityAppId,args));
+            minecraftJava=args?.Any(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient")==true;
+        }
         catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){}
         return cachedRule;
     }
@@ -316,7 +350,7 @@ internal sealed class Dashboard : Window
                 if((changed||now-lastBlockAttempt>=TimeSpan.FromSeconds(5))&&blockedAction!="Warn only"&&fg!=ActivityTracker.VideoRule)
                 {
                     lastBlockAttempt=now;
-                    status.Text=GameDiscovery.Act(fg,blockedAction);
+                    status.Text=GameDiscovery.ActForeground(fg,blockedAction,hwnd);
                 }
                 if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
                 if(Native.GetForegroundWindow()==hwnd)
@@ -362,7 +396,7 @@ internal sealed class Dashboard : Window
             var g=fg??a.Game;var policy=a.Action;state.Hold(day,policy);Finish("Expired: "+policy);
             Notify("Time is up. Thanks for playing.");
             if(fg!=null&&state.FullScreenEnd)overlay.Render(Native.ScreenFor(hwnd),"Time is up. Thanks for playing!",false,false,false,now,true);
-            if(g!=null&&g!=ActivityTracker.VideoRule&&policy!="Warn only"){lastBlockAttempt=now;status.Text=GameDiscovery.Act(g,policy);}
+            if(fg!=null&&fg!=ActivityTracker.VideoRule&&policy!="Warn only"){lastBlockAttempt=now;status.Text=GameDiscovery.ActForeground(fg,policy,hwnd);}
             endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;blockedWindow=hwnd;return;
         }
         string warning=SessionRules.Crossed(before,left,a.BudgetSeconds) switch
@@ -462,10 +496,10 @@ internal sealed class Dashboard : Window
     }
     private void RefreshBudgetCore()
     {
-        var day=Today();double used=state.Used(day),week=state.WeekUsed(day);
+        var day=Today();double used=state.BudgetUsed(day),week=state.WeekUsed(day);
         totals.Text=$"Today  {Format(used)} / {state.DailyMinutes} min   •   Week  {Format(week)} / {state.WeeklyMinutes} min   •   Available  {Format(state.Left(day))}   •   Overtime today  {Format(state.OvertimeDays.GetValueOrDefault(AppState.Key(day)))}";
         weekBars.Children.Clear();
-        for(int i=0;i<7;i++){var date=AppState.Monday(day).AddDays(i);var value=state.Used(date);weekBars.Children.Add(Row(new TextBlock{Text=date.ToString("ddd"),Width=42},new ProgressBar{Width=240,Height=9,Maximum=Math.Max(1,state.DailyMinutes*60),Value=Math.Min(value,state.DailyMinutes*60)},new TextBlock{Text=Format(value),Foreground=Brushes.Gainsboro}));}
+        for(int i=0;i<7;i++){var date=AppState.Monday(day).AddDays(i);var value=state.BudgetUsed(date);weekBars.Children.Add(Row(new TextBlock{Text=date.ToString("ddd"),Width=42},new ProgressBar{Width=240,Height=9,Maximum=Math.Max(1,state.DailyMinutes*60),Value=Math.Min(value,state.DailyMinutes*60)},new TextBlock{Text=Format(value),Foreground=Brushes.Gainsboro}));}
         gameStats.Text="All-time by game: "+string.Join("   ·   ",state.PerGame.OrderByDescending(x=>x.Value).Take(8).Select(x=>x.Key+" "+Format(x.Value)));
     }
     private static string Format(double sec){var n=(long)Math.Ceiling(Math.Max(0,sec));return $"{n/60:00}:{n%60:00}";}

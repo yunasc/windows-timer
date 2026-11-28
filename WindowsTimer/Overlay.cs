@@ -18,6 +18,14 @@ internal sealed class Overlay : Window
     internal IntPtr Handle => hwnd;
     internal bool IsFullScreenNotice { get; private set; }
     private System.Drawing.Rectangle? lastBounds;
+    private static readonly SolidColorBrush FinishedBrush=FrozenFill();
+    private readonly LinearGradientBrush[][] edgeBrushes={MakeEdges(Color.FromRgb(255,158,36)),MakeEdges(Color.FromRgb(235,60,65))};
+    private static SolidColorBrush FrozenFill(){var b=new SolidColorBrush(Color.FromArgb(224,20,24,32));b.Freeze();return b;}
+    private static LinearGradientBrush[] MakeEdges(Color c)
+    {
+        Point[] starts={new(0,0),new(0,1),new(0,0),new(1,0)},ends={new(0,1),new(0,0),new(1,0),new(0,0)};
+        var result=new LinearGradientBrush[4];for(int i=0;i<4;i++){result[i]=new(c,Color.FromArgb(0,c.R,c.G,c.B),starts[i],ends[i]);result[i].Freeze();}return result;
+    }
 
     internal Overlay()
     {
@@ -51,21 +59,16 @@ internal sealed class Overlay : Window
             lastBounds = b;
         }
         IsFullScreenNotice=finished;
-        grid.Background=finished?new SolidColorBrush(Color.FromArgb(224,20,24,32)):Brushes.Transparent;
+        grid.Background=finished?FinishedBrush:Brushes.Transparent;
         banner.VerticalAlignment=finished?VerticalAlignment.Center:VerticalAlignment.Top;
         message.FontSize=finished?36:25;
         message.Text = text;
         banner.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         double strength = pulse ? 0.62 + 0.22 * Math.Sin(now.TotalSeconds * Math.PI) : 0.72;
-        var c = red ? Color.FromRgb(235, 60, 65) : Color.FromRgb(255, 158, 36);
-        var solid = Color.FromArgb((byte)(255 * strength), c.R, c.G, c.B);
-        var transparent = Color.FromArgb(0, c.R, c.G, c.B);
-        Point[] starts = { new(0,0), new(0,1), new(0,0), new(1,0) };
-        Point[] ends = { new(0,1), new(0,0), new(1,0), new(0,0) };
         for (int i = 0; i < edges.Length; i++)
         {
             edges[i].Visibility = edge&&!finished ? Visibility.Visible : Visibility.Collapsed;
-            if (edge) edges[i].Background = new LinearGradientBrush(solid, transparent, starts[i], ends[i]);
+            if(edge){edges[i].Background=edgeBrushes[red?1:0][i];edges[i].Opacity=strength;}
         }
     }
 }

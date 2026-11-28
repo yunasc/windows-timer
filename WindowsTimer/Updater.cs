@@ -12,6 +12,18 @@ internal static class Updater
 {
     private const string Api="https://api.github.com/repos/yunasc/windows-timer";
     private static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","updates");
+    internal static void Cleanup(string? directory=null)
+    {
+        var dir=directory??Root;
+        if(!Directory.Exists(dir))return;
+        try
+        {
+            foreach(var pattern in new[]{"update-helper-*.exe","WindowsTimer-*.exe","WindowsTimer-*.exe.part"})
+            foreach(var file in Directory.EnumerateFiles(dir,pattern))
+                try{File.Delete(file);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+    }
     internal static Version CurrentVersion=>typeof(Updater).Assembly.GetName().Version??new Version(0,0,0,0);
     internal static async Task<(string Path,string Hash)?> DownloadAsync()
     {

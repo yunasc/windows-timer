@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
@@ -69,20 +71,49 @@ internal static class GameDiscovery
         finally { Release(results); Release(service); Release(locator); }
         return Array.Empty<string>();
     }
+    // Process creation time prevents a recycled PID inheriting another Java command line.
+    private sealed record JavaLookup(Task<string[]> Work,DateTimeOffset Started);
+    private static readonly ConcurrentDictionary<(int Pid,long Created),JavaLookup> JavaCache=new();
+    internal static string[]? CachedArguments(int pid,long created)
+    {
+        var key=(pid,created);var now=DateTimeOffset.UtcNow;
+        foreach(var entry in JavaCache)
+            if(entry.Value.Work.IsCompleted&&(now-entry.Value.Started>TimeSpan.FromMinutes(10)||entry.Key.Pid==pid&&entry.Key.Created!=created))
+                JavaCache.TryRemove(entry.Key,out _);
+        if(!JavaCache.TryGetValue(key,out var lookup))
+        {
+            // Bound queued/in-flight work; no WMI call on the dispatcher.
+            if(JavaCache.Count>=128)return null;
+            lookup=JavaCache.GetOrAdd(key,_=>new(Task.Run(()=>{
+                var args=Arguments(pid);
+                return Native.Identity(pid)?.Created==created?args:Array.Empty<string>();
+            }),now));
+        }
+        if(!lookup.Work.IsCompleted)return null;
+        if(!lookup.Work.IsCompletedSuccessfully||lookup.Work.Result.Length==0)
+        {
+            if(now-lookup.Started>TimeSpan.FromSeconds(10))JavaCache.TryRemove(key,out _);
+            return null;
+        }
+        return lookup.Work.Result;
+    }
     private static void Release(object? obj) { if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj); }
-    internal static bool Matches(GameRule rule, Process p)
+    private static readonly int CurrentSession=Process.GetCurrentProcess().SessionId;
+    internal static bool Matches(GameRule rule,Process p)
     {
         try
         {
-            using var self = Process.GetCurrentProcess();
-            if (p.Id == self.Id || p.SessionId != self.SessionId) return false;
-            if(!string.IsNullOrEmpty(rule.AppId))return string.Equals(AppId(p.Id),rule.AppId,StringComparison.OrdinalIgnoreCase);
-            var path = p.MainModule?.FileName;
-            if (path == null) return false;
-            if (rule.JavaArgument == null) return !IsJava(path) && Native.Matches(path,rule.Path);
-            return IsJava(path) && Arguments(p.Id).Contains(rule.JavaArgument, StringComparer.Ordinal);
+            if(p.Id==Environment.ProcessId||p.SessionId!=CurrentSession)return false;
+            var identity=Native.Identity(p.Id);
+            return identity!=null&&MatchesIdentity(rule,identity.Value.Path,AppId(p.Id),IsJava(identity.Value.Path)?CachedArguments(p.Id,identity.Value.Created):null);
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException) { return false; }
+        catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){return false;}
+    }
+    internal static bool MatchesIdentity(GameRule rule,string path,string? appId,string[]? args)
+    {
+        if(!string.IsNullOrEmpty(rule.AppId))return string.Equals(appId,rule.AppId,StringComparison.OrdinalIgnoreCase);
+        if(rule.JavaArgument==null)return !IsJava(path)&&Native.Matches(path,rule.Path);
+        return IsJava(path)&&args!=null&&args.Contains(rule.JavaArgument,StringComparer.Ordinal);
     }
     internal static List<GameRule> Running()
     {
@@ -94,7 +125,7 @@ internal static class GameDiscovery
                 try
                 {
                     if (p.MainWindowHandle == IntPtr.Zero || p.Id == Environment.ProcessId) continue;
-                    var path = p.MainModule?.FileName;
+                    var path = Native.Identity(p.Id)?.Path;
                     if (path != null)
                     {
                         string title=DisplayName(path,p.MainWindowTitle);
@@ -230,31 +261,42 @@ internal static class GameDiscovery
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException){}
     }
-    internal static string Act(GameRule rule, string action)
+    // Automatic policy requests are scoped to the sampled foreground window.
+    internal static string ActForeground(GameRule rule,string action,IntPtr hwnd)
     {
-        int ok=0, failed=0;
-        foreach (var p in Process.GetProcesses())
+        Native.GetWindowThreadProcessId(hwnd,out uint pid);
+        if(pid==0)return "No foreground process.";
+        try{using var p=Process.GetProcessById((int)pid);return ActOne(rule,action,p,hwnd)?"Action requested.":"Action failed or identity unavailable.";}
+        catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){return "Action failed: "+ex.Message;}
+    }
+    // Explicit parent action: restrict candidates by executable name; packaged rules without a path
+    // are scoped to the foreground window rather than scanning every system process.
+    internal static string Act(GameRule rule,string action)
+    {
+        if(!string.IsNullOrEmpty(rule.AppId)&&string.IsNullOrWhiteSpace(rule.Path))return ActForeground(rule,action,Native.GetForegroundWindow());
+        int ok=0,failed=0;
+        var names=rule.JavaArgument!=null?new[]{"java","javaw"}:new[]{Path.GetFileNameWithoutExtension(rule.Path)};
+        foreach(var name in names)
         {
+            if(string.IsNullOrWhiteSpace(name))continue;
+            foreach(var p in Process.GetProcessesByName(name))
             using(p)
             {
-                try
-                {
-                    if (!Matches(rule,p)) continue;
-                    _ = p.Handle;
-                    bool sent = false;
-                    if (action=="Close") sent=p.CloseMainWindow();
-                    if (action=="Minimize")
-                    {
-                        var hwnd=p.MainWindowHandle;
-                        Native.GetWindowThreadProcessId(hwnd,out uint owner);
-                        sent=hwnd!=IntPtr.Zero && owner==(uint)p.Id && Native.ShowWindowAsync(hwnd,6);
-                    }
-                    if (action=="Force terminate") { p.Kill(); sent=true; }
-                    if(sent) ok++; else failed++;
-                }
-                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { failed++; }
+                try{if(ActOne(rule,action,p,p.MainWindowHandle))ok++;else failed++;}
+                catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){failed++;}
             }
         }
-        return $"Action requested: {ok}; failed: {failed}.";
+        return $"Action requested: {ok}; failed or unmatched: {failed}.";
+    }
+    private static bool ActOne(GameRule rule,string action,Process p,IntPtr hwnd)
+    {
+        if(p.Id==Environment.ProcessId||p.SessionId!=CurrentSession)return false;
+        var identity=Native.Identity(p.Id);
+        if(identity==null||!MatchesIdentity(rule,identity.Value.Path,AppId(p.Id),IsJava(identity.Value.Path)?CachedArguments(p.Id,identity.Value.Created):null))return false;
+        if(Native.Identity(p.Id)?.Created!=identity.Value.Created)return false;
+        if(action=="Force terminate")return Native.Terminate(p.Id,identity.Value.Created);
+        Native.GetWindowThreadProcessId(hwnd,out uint owner);
+        if(hwnd==IntPtr.Zero||owner!=(uint)p.Id)return false;
+        return action switch {"Close"=>Native.PostMessage(hwnd,0x0010,IntPtr.Zero,IntPtr.Zero),"Minimize"=>Native.ShowWindowAsync(hwnd,6),_=>false};
     }
 }
