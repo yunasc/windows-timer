@@ -30,7 +30,8 @@ internal static class Program
 
 internal sealed class Dashboard : Window
 {
-    private readonly StateStore store = new();
+    private readonly StateStore store;
+    private readonly bool smokeMode;
     private readonly AppState state;
     private readonly TextBlock countdown = new() { FontSize=60, Foreground=Brushes.White, FontWeight=FontWeights.Light };
     private readonly TextBlock status = new() { TextWrapping=TextWrapping.Wrap, Foreground=Brushes.Gainsboro };
@@ -75,9 +76,9 @@ internal sealed class Dashboard : Window
     private bool scanningSteam;
     private TimeSpan nextSteamScan;
 
-    internal Dashboard()
+    internal Dashboard(StateStore? testStore=null,bool smoke=false)
     {
-        state=store.Load();
+        smokeMode=smoke;store=testStore??new StateStore();state=store.Load();
         Title="Windows Timer"; Width=850; Height=820; MinWidth=650; MinHeight=550;
         Background=new SolidColorBrush(Color.FromRgb(25,29,36)); Foreground=Brushes.White;
         FontFamily=new FontFamily("Segoe UI"); FontSize=14;
@@ -115,7 +116,7 @@ internal sealed class Dashboard : Window
         if(state.Active!=null) status.Text="Restored session. Time while the app was closed was not charged.";
         else status.Text="Select an approved game or wait for auto-start.";
         Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
-        timer.Tick+=(_,_)=>Tick();timer.Start();
+        timer.Tick+=(_,_)=>Tick();if(!smokeMode)timer.Start();
     }
     private static TextBlock Heading(string s)=>new(){Text=s,FontSize=20,Foreground=Brushes.White,Margin=new Thickness(0,16,0,6)};
     private static Button Button(string s,Action a){var b=new Button{Content=s,Padding=new Thickness(12,7,12,7)};b.Click+=(_,_)=>a();return b;}
@@ -276,15 +277,15 @@ internal sealed class Dashboard : Window
         catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){}
         return cachedRule;
     }
-    private void Tick()
+    private void Tick(TimeSpan? sampleNow=null,DateTimeOffset? sampleWall=null,IntPtr? sampleWindow=null)
     {
-        var now=Native.Now();var wall=DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
+        var now=sampleNow??Native.Now();var wall=sampleWall??DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
         if(parentUnlocked&&(!Authorized()||locked))LockParent();
         
         if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;previousActivity=null;return;}
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;previousActivity=null;overlay.Hide();return;}
-        if(!scanningSteam&&now>=nextSteamScan)ScanSteam();
-        var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
+        if(!smokeMode&&!scanningSteam&&now>=nextSteamScan)ScanSteam();
+        var hwnd=sampleWindow??Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
         var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders.Concat(steamFolders),state.TrackYouTube||state.YouTubeBudget,minecraftJava);
         if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&SessionRules.ChargeSample(activity==previousActivity,true,delta,false))
         {
@@ -375,6 +376,38 @@ internal sealed class Dashboard : Window
         if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,stage is OverlayStage.Red or OverlayStage.Final,state.Pulse&&stage==OverlayStage.Final,now);
         else overlay.Hide();
         if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
+    }
+    internal void RunSessionSmoke(GameRule rule,IntPtr gameWindow,IntPtr unrelatedWindow,Action<bool,string> check)
+    {
+        if(!smokeMode)throw new InvalidOperationException("Smoke mode required.");
+        try
+        {
+            Show();
+            Start(rule);check(state.Active!=null&&state.Active.BudgetSeconds==60,"dashboard starts actual approved one-minute session");
+            var now=lastTick;var wall=lastWall;
+            void Sample(IntPtr hwnd,double seconds=1){now+=TimeSpan.FromSeconds(seconds);wall=wall.AddSeconds(seconds);Tick(now,wall,hwnd);}
+            Sample(gameWindow);Sample(gameWindow);
+            double consumed=state.Active!.UsedSeconds;
+            check(consumed==1,"dashboard charges foreground game");
+            Sample(unrelatedWindow);Sample(unrelatedWindow);
+            check(state.Active!.UsedSeconds==consumed&&!overlay.IsVisible,"dashboard pauses on other application");
+            Sample(gameWindow);Sample(gameWindow);
+            check(state.Active!.UsedSeconds==consumed+1,"dashboard resumes without reset");
+            for(int i=0;i<60&&state.Active!=null;i++)Sample(gameWindow);
+            check(state.Active==null&&state.Held(Today())&&state.History.Last().Reason.StartsWith("Expired"),"dashboard actual expiry and persisted hold");
+            check(overlay.IsVisible&&overlay.IsFullScreenNotice,"dashboard full-screen notice at zero");
+            Sample(unrelatedWindow);
+            check(!overlay.IsVisible,"dashboard hides completion notice outside game");
+            Sample(gameWindow);Start(rule);
+            check(state.Active==null&&state.Held(Today()),"dashboard rejects restart after focus change");
+            ReleaseHold();check(state.Held(Today()),"unauthenticated release is ignored");
+            parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);ReleaseHold();
+            check(!state.Held(Today())&&state.MayStart(Today()),"parent can allow next session within budget");
+            Start(rule);check(state.Active!=null,"next session starts after parent release");
+            Finish("Finished early");check(state.Held(Today()),"early finish cannot reset session limit");
+            check(store.Load().Held(Today()),"hold really persisted on disk");
+        }
+        finally{allowExit=true;Close();}
     }
     private void SessionSwitch(object sender,SessionSwitchEventArgs e)
     {

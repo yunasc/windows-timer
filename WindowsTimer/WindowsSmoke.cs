@@ -45,7 +45,7 @@ internal static class WindowsSmoke
                 Check(overlay.IsFullScreenNotice&&overlay.IsVisible,"full-screen completion notice");
                 overlay.Hide();Check(!overlay.IsVisible,"overlay can hide");
             }
-            finally{overlay.Close();app.Shutdown();}
+            finally{overlay.Close();}
             var gamePath=Path.Combine(temp,"SyntheticGame.exe");var unrelatedPath=Path.Combine(temp,"UnrelatedGame.exe");
             File.Copy(Environment.ProcessPath!,gamePath);File.Copy(Environment.ProcessPath!,unrelatedPath);
             Process Start(string path)
@@ -63,9 +63,13 @@ internal static class WindowsSmoke
             using var game=Start(gamePath);using var unrelated=Start(unrelatedPath);
             try
             {
-                var gameWindow=WaitWindow(game);WaitWindow(unrelated);
+                var gameWindow=WaitWindow(game);var unrelatedWindow=WaitWindow(unrelated);
                 var rule=new GameRule("Synthetic game",gamePath);
                 Check(GameDiscovery.Matches(rule,game)&&!GameDiscovery.Matches(rule,unrelated),"exact process identity");
+                var sessionStore=new StateStore(Path.Combine(temp,"session.json"));
+                var sessionState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
+                sessionState.SetPin("123456");sessionState.Games.Add(rule);sessionStore.Save(sessionState);
+                new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check);
                 GameDiscovery.Act(rule,"Minimize");
                 Check(System.Threading.SpinWait.SpinUntil(()=>IsIconic(gameWindow),5000),"real game window minimized");
                 GameDiscovery.Act(rule,"Close");
@@ -80,7 +84,8 @@ internal static class WindowsSmoke
             var nextHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(newPath)));
             Updater.ReplaceVerified(oldPath,newPath,nextHash);
             Check(File.ReadAllText(oldPath)=="next"&&File.ReadAllText(oldPath+".backup")=="previous","verified replacement keeps backup");
-            lines.Add("NOTE: synthetic Windows smoke; real focus, exclusive fullscreen and end-to-end update restart require interactive test.");
+            app.Shutdown();
+            lines.Add("NOTE: synthetic Windows smoke with injected time and focus samples; real keyboard Alt-Tab, exclusive fullscreen and end-to-end update restart require interactive test.");
             return 0;
         }
         catch(Exception ex){lines.Add("FAIL "+ex);return 1;}
