@@ -62,6 +62,8 @@ internal sealed partial class Dashboard : Window
     private readonly TextBlock auth = new() { Foreground=Muted };
     private readonly ProgressBar progress = new() { Height=9, Minimum=0, Maximum=1 };
     private readonly ComboBox games = new() { MinWidth=180, DisplayMemberPath="Name" };
+    private readonly ComboBox length = new();
+    private static readonly int[] Lengths={15,30,45,60,90,120,180};
     private readonly DataGrid history = new() { IsReadOnly=true, AutoGenerateColumns=false, Height=220, CanUserAddRows=false };
     private readonly StackPanel weekBars = new();
     private readonly StackPanel parentPanel = new();
@@ -218,6 +220,10 @@ internal sealed partial class Dashboard : Window
         if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
         var selectedParent=approvedGames.SelectedItem as GameRule;approvedGames.ItemsSource=state.Games.ToArray();approvedGames.SelectedItem=selectedParent??games.SelectedItem;
         if(approvedGames.SelectedIndex<0&&state.Games.Count>0)approvedGames.SelectedIndex=0;
+        // Session lengths to pick on the Timer page; the usual one from Settings is always offered and preselected.
+        var chosen=length.SelectedItem as int?;
+        length.ItemsSource=Lengths.Append(state.SessionMinutes).Distinct().Order().ToArray();
+        length.SelectedItem=chosen is int c&&((int[])length.ItemsSource).Contains(c)?c:state.SessionMinutes;
         RefreshGameDetails();UpdateSessionView();
     }
     private void SaveSettings()
@@ -313,17 +319,27 @@ internal sealed partial class Dashboard : Window
         if(w.ShowDialog()==true&&Authorized()){state.ActivityFolders.RemoveAt(list.SelectedIndex);Save();}
     }
     private static DateOnly Today()=>DateOnly.FromDateTime(DateTime.Now);
-    private void Start(GameRule? g)
+    private int ChosenMinutes()=>length.SelectedItem is int m?m:state.SessionMinutes;
+    // Up to the usual length anyone can start; a longer one, or another one after a finished session, needs the parent.
+    private bool NeedsParent(int minutes)=>minutes>state.SessionMinutes||state.Held(Today());
+    private async void StartChosen()
+    {
+        int minutes=ChosenMinutes();
+        if(NeedsParent(minutes)&&!await UnlockAsync())return;
+        if(state.Held(Today())){if(!Authorized())return;state.ReleaseHold();suppressedUntilLeave=false;blockedGame=null;endUntil=TimeSpan.Zero;overlay.Hide();}
+        Start(games.SelectedItem as GameRule,minutes);
+    }
+    private void Start(GameRule? g,int? minutes=null)
     {
         if(saveFailed||string.IsNullOrEmpty(state.Hash)||state.Active!=null||!state.EnforceLimits)return;
         if(g==null&&(state.Mode!="Manual timer"||state.Action!="Warn only")){status.Text="Choose an approved game.";return;}
         if(g!=null&&!state.Games.Contains(g)&&!(g==ActivityTracker.VideoRule&&state.YouTubeBudget))return;
         if(!state.MayStart(Today())){status.Text=state.Held(Today())?"Session finished. Ask a parent to allow the next session.":"Daily or weekly budget exhausted.";return;}
-        double seconds=Math.Min(state.SessionMinutes*60,state.Left(Today()));
+        double seconds=Math.Min((minutes??state.SessionMinutes)*60,state.Left(Today()));
         if(seconds<=0){status.Text="Daily or weekly budget exhausted.";return;}
         state.Active=new(){Started=DateTimeOffset.Now,Game=g,BudgetSeconds=seconds,Mode=state.Mode,Action=state.Action};
         lastTick=Native.Now();lastWall=DateTimeOffset.UtcNow;wasCharging=false;transient="";endUntil=TimeSpan.Zero;
-        if(!Save())return;Refresh();status.Text="Session started.";
+        if(!Save())return;Refresh();status.Text="Session started for "+Duration(seconds)+".";
     }
     private GameRule? MatchForeground(IntPtr hwnd,TimeSpan now)
     {
@@ -476,6 +492,11 @@ internal sealed partial class Dashboard : Window
             Start(rule);check(state.Active!=null,"next session starts after parent release");
             Finish("Finished early");check(state.Held(Today()),"early finish cannot reset session limit");
             check(store.Load().Held(Today()),"hold really persisted on disk");
+            check(NeedsParent(state.SessionMinutes)&&NeedsParent(30),"another or longer session needs the parent");
+            length.SelectedItem=30;check(startButton.IsEnabled&&ChosenMinutes()==30,"parent can pick a length after a finished session");
+            StartChosen();
+            check(state.Active?.BudgetSeconds==30*60&&!state.Held(Today()),"parent starts a 30 min session from the Timer page");
+            Finish("Finished early");
         }
         finally{allowExit=true;Close();}
     }

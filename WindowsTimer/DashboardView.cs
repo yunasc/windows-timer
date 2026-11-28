@@ -199,12 +199,15 @@ internal sealed partial class Dashboard
         statePill.Child=sessionLabel;statePill.CornerRadius=new CornerRadius(12);statePill.Padding=new Thickness(12,4,12,4);statePill.HorizontalAlignment=HorizontalAlignment.Center;
         countdown.FontSize=72;countdown.HorizontalAlignment=HorizontalAlignment.Center;countdown.Margin=new Thickness(0,6,0,0);
         sessionDetail.Foreground=Muted;sessionDetail.FontSize=14;sessionDetail.TextWrapping=TextWrapping.Wrap;sessionDetail.TextAlignment=TextAlignment.Center;sessionDetail.Margin=new Thickness(0,0,0,16);
-        startButton=Button("Start session",()=>Start(games.SelectedItem as GameRule),true);startButton.MinWidth=150;startButton.MinHeight=40;
+        startButton=Button("Start session",StartChosen,true);startButton.MinWidth=150;startButton.MinHeight=40;
         finishButton=Button("Finish early",()=>Finish("Finished early"));finishButton.MinWidth=150;finishButton.MinHeight=40;
         games.SelectionChanged+=(_,_)=>UpdateSessionView();games.MinWidth=240;games.MinHeight=40;
+        HumanItems(length,x=>x is int m?Duration(m*60):"");length.MinWidth=120;length.MinHeight=40;
+        length.SelectionChanged+=(_,_)=>UpdateSessionView();
         progress.Height=8;progress.Margin=new Thickness(40,0,40,20);
         var gameCaption=Label("Game",13,Muted);
-        var controls=Row(gameCaption,games,startButton,finishButton);controls.HorizontalAlignment=HorizontalAlignment.Center;controls.Margin=new Thickness(0);
+        var lengthCaption=Label("for",13,Muted);
+        var controls=Row(gameCaption,games,lengthCaption,length,startButton,finishButton);controls.HorizontalAlignment=HorizontalAlignment.Center;controls.Margin=new Thickness(0);
         var hero=Section(Stack(statePill,countdown,sessionDetail,progress,controls));hero.Padding=new Thickness(24,26,24,20);
         var today=BudgetColumn("Today",dayValue,dayUsed,dayProgress);var week=BudgetColumn("This week",weekValue,weekUsed,weekProgress);
         overtimeValue.Foreground=Muted;overtimeValue.FontSize=13;overtimeValue.Margin=new Thickness(0,16,0,0);overtimeValue.TextWrapping=TextWrapping.Wrap;
@@ -266,7 +269,7 @@ internal sealed partial class Dashboard
         daily.MinWidth=84;weekly.MinWidth=84;duration.MinWidth=84;
         HumanItems(mode,ModeText);HumanItems(action,ActionText);
         var limitFields=new Grid();for(int i=0;i<3;i++)limitFields.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-        var fields=new[]{Field("Per day",daily,"min"),Field("Per week",weekly,"min"),Field("One session",duration,"min")};
+        var fields=new[]{Field("Per day",daily,"min"),Field("Per week",weekly,"min"),Field("Usual session",duration,"min")};
         for(int i=0;i<3;i++){fields[i].Margin=new Thickness(0,8,i==2?0:16,8);Grid.SetColumn(fields[i],i);limitFields.Children.Add(fields[i]);}
         var actions=Row(Button("Save changes",SaveSettings,true),Button("Change PIN…",ChangePin),Button("Lock now",LockParent));actions.Margin=new Thickness(0,0,0,8);
         parentPanel.Children.Add(actions);
@@ -287,12 +290,13 @@ internal sealed partial class Dashboard
     {
         if(startButton==null)return;
         var a=state.Active;var day=Today();bool held=state.Held(day)||state.Left(day)<=0;
-        bool ready=state.EnforceLimits&&!held&&!saveFailed&&!string.IsNullOrEmpty(state.Hash);
+        // A finished session can be followed by another one the parent starts with the PIN.
+        bool ready=state.EnforceLimits&&state.Left(day)>0&&!saveFailed&&!string.IsNullOrEmpty(state.Hash);
         var game=games.SelectedItem as GameRule;
         startButton.IsEnabled=a==null&&ready&&(game!=null||state.Mode=="Manual timer"&&state.Action=="Warn only");
         finishButton.IsEnabled=a!=null;finishButton.Visibility=a!=null?Visibility.Visible:Visibility.Collapsed;
-        startButton.Visibility=a==null?Visibility.Visible:Visibility.Collapsed;games.IsEnabled=a==null;
-        double remaining=a==null?Math.Min(state.SessionMinutes*60,state.Left(day)):SessionRules.EffectiveRemaining(a.BudgetSeconds,a.UsedSeconds,state.Left(day));
+        startButton.Visibility=a==null?Visibility.Visible:Visibility.Collapsed;games.IsEnabled=a==null;length.IsEnabled=a==null;
+        double remaining=a==null?Math.Min(ChosenMinutes()*60,state.Left(day)):SessionRules.EffectiveRemaining(a.BudgetSeconds,a.UsedSeconds,state.Left(day));
         countdown.Text=!state.EnforceLimits?"—":a==null&&held?"00:00":Format(remaining);
         progress.Value=a==null?0:Math.Clamp(a.UsedSeconds/a.BudgetSeconds,0,1);
         countdown.Foreground=a!=null&&remaining<=60?DangerInk:a!=null&&remaining<=300?WarningInk:Ink;
@@ -304,10 +308,10 @@ internal sealed partial class Dashboard
         else SetPill("Ready",GoodInk,GoodSoft);
         if(!state.EnforceLimits)sessionDetail.Text="Time limits are off. Activity can still be recorded.";
         else if(a!=null)sessionDetail.Text=a.Paused?"A parent paused this session.":charging==true?"Play time is counting.":"Time counts only while an approved game is on screen.";
-        else if(held)sessionDetail.Text=state.Left(day)<=0?"No play time left for today or this week.":"This session is over. A parent can allow another one.";
+        else if(held)sessionDetail.Text=state.Left(day)<=0?"No play time left for today or this week.":"This session is over. A parent can start another one with the PIN.";
         else if(string.IsNullOrEmpty(state.Hash))sessionDetail.Text="A parent needs to set up a PIN first.";
         else if(game==null&&state.Mode!="Manual timer")sessionDetail.Text="A parent needs to add a game first.";
-        else sessionDetail.Text="The next session can last "+Duration(remaining)+(state.AutoStart?". It starts by itself when an approved game opens.":". Pick a game and press Start.");
+        else sessionDetail.Text="The next session can last "+Duration(remaining)+(ChosenMinutes()>state.SessionMinutes?". Longer than usual, so it needs the parent PIN.":state.AutoStart?". It starts by itself when an approved game opens.":". Pick a game and press Start.");
     }
     private static void PopulateRows(StackPanel panel,IEnumerable<KeyValuePair<string,double>> data,string empty)
     {

@@ -15,16 +15,16 @@ The file is currently unsigned. Windows may show a SmartScreen warning. Verify t
 
 ## Set up gaming limits
 
-Press **Unlock** under Parent access and enter your PIN. On the **Settings** page, choose the limits per day, per week and for one session, then choose how play time is counted:
+Press **Unlock** under Parent access and enter your PIN. On the **Settings** page, choose the limits per day, per week and the usual session length, then choose how play time is counted:
 
 - **Only while an approved game is on screen:** only approved games in the foreground consume the session allowance. Switching between approved games does not reset it.
 - **Nonstop from the moment a session starts:** elapsed awake, unlocked time counts regardless of the foreground application.
 
-On the **Games** page, use **Find games on this PC** or **Add by file** to approve the actual game process, rather than its launcher. The list is grouped into **Open right now**, **Games** and **Other programs**, so the easiest way is to start the game first and pick it from the top. Installers, updaters and crash reporters are left out. Type the name the timer should show, then press **Add game** (or double-click the game). For Minecraft: Java Edition, pick **Minecraft: Java Edition** at the top of the list: it works with TLauncher and any other launcher, with or without mods. Other Java games may need a distinct main class or JAR argument. Enable **Start a session by itself when an approved game opens** to start sessions automatically. Alternatively, pick a game on the **Timer** page and press **Start session**.
+On the **Games** page, use **Find games on this PC** or **Add by file** to approve the actual game process, rather than its launcher. The list is grouped into **Open right now**, **Games** and **Other programs**, so the easiest way is to start the game first and pick it from the top. Installers, updaters and crash reporters are left out. Type the name the timer should show, then press **Add game** (or double-click the game). For Minecraft: Java Edition, pick **Minecraft: Java Edition** at the top of the list: it works with TLauncher and any other launcher, with or without mods. Other Java games may need a distinct main class or JAR argument. Enable **Start a session by itself when an approved game opens** to start sessions automatically. Alternatively, pick a game and a length on the **Timer** page (for example **30 min**) and press **Start session**. Up to the usual length anyone can start a session; a longer one asks for the parent PIN. Automatic sessions use the usual length.
 
 Under **When time runs out**, choose: just show a reminder, minimize the game, ask the game to close, or force the game to quit. Forcing the game to quit may lose unsaved progress. Press **Save changes**. You can optionally enable a sound with each reminder, a gentle pulse in the last 10 seconds, and dimming the game screen when time is up.
 
-Warnings appear at half-time and near the end. Once a session expires or is finished early, a new one requires **Allow another session** in Settings or the next local day. Remaining daily and weekly limits still apply. The week begins on Monday.
+Warnings appear at half-time and near the end. Once a session expires or is finished early, a new one requires the parent: press **Start session** on the Timer page and enter the PIN, or use **Allow another session** in Settings. Otherwise it waits until the next local day. Remaining daily and weekly limits still apply. The week begins on Monday.
 
 The notice does not lock the entire computer. Other applications remain usable; when an approved game returns to the foreground, the configured restriction applies again while its hold or budget limit remains. Warn only does not stop play.
 
