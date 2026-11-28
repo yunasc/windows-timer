@@ -1,21 +1,19 @@
 using WindowsTimer.Core;
 static void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); }
-var c = new SessionClock(TimeSpan.FromMinutes(60));
-Check(c.Advance(TimeSpan.FromMinutes(30), false) == Warning.None && c.Elapsed == TimeSpan.Zero, "inactive does not charge");
-Check(c.Advance(TimeSpan.FromMinutes(30), true) == Warning.Half, "half");
-Check(c.Advance(TimeSpan.FromMinutes(20), true) == Warning.TenMinutes, "ten minutes");
-Check(c.Advance(TimeSpan.FromMinutes(5), true) == Warning.FiveMinutes, "five minutes");
-Check(c.Advance(TimeSpan.FromMinutes(4), true) == Warning.OneMinute, "one minute");
-Check(c.Advance(TimeSpan.FromSeconds(50), true) == Warning.TenSeconds, "ten seconds");
-Check(c.Advance(TimeSpan.FromSeconds(1), true) == Warning.None, "no repeat");
-Check(c.Advance(TimeSpan.FromMinutes(5), true) == Warning.Expired && c.Elapsed == c.Budget, "expiry clamp");
-Check(c.Advance(TimeSpan.FromSeconds(1), true) == Warning.None, "expiry once");
-c.Extend(TimeSpan.FromMinutes(5));
-Check(c.Remaining == TimeSpan.FromMinutes(5), "extension");
-var late = new SessionClock(TimeSpan.FromMinutes(60));
-Check(late.Advance(TimeSpan.FromMinutes(59.9), true) == Warning.TenSeconds, "highest urgency after delayed update");
+// Verify the same session rules used by Dashboard.Tick, not a second clock implementation.
+Check(!SessionRules.ChargeSample(true,false,1,false),"inactive does not charge");
+Check(SessionRules.Crossed(1801,1800,3600)==Warning.Half,"half");
+Check(SessionRules.Crossed(601,600,3600)==Warning.TenMinutes,"ten minutes");
+Check(SessionRules.Crossed(301,300,3600)==Warning.FiveMinutes,"five minutes");
+Check(SessionRules.Crossed(61,60,3600)==Warning.OneMinute,"one minute");
+Check(SessionRules.Crossed(11,10,3600)==Warning.TenSeconds,"ten seconds");
+Check(SessionRules.Crossed(10,9,3600)==Warning.None,"no repeat");
+Check(SessionRules.EffectiveRemaining(60,65,100)==0,"expiry clamp");
+Check(SessionRules.EffectiveRemaining(60,10,20)==20,"remaining respects available budget");
+Check(SessionRules.EffectiveRemaining(3600+300,3600,600)==300,"extension");
+Check(SessionRules.Crossed(3600,9,3600)==Warning.TenSeconds,"highest urgency after delayed update");
 
-// Actual persistence/budget model is linked into this dependency-free test executable.
+// Actual production persistence/budget model lives in TimerCore.
 var state = new WindowsTimer.AppState { DailyMinutes=90, WeeklyMinutes=480 };
 var monday = new DateOnly(2026,11,23);
 Check(WindowsTimer.AppState.Monday(monday.AddDays(6))==monday, "Monday week boundary");
@@ -26,6 +24,9 @@ Check(state.Left(saturday)==0 && state.WeekUsed(saturday)==480*60, "weekly exhau
 state.Record(saturday,"Game B",120,true);
 Check(state.Used(saturday)==82*60 && state.Left(saturday)==0 && state.OvertimeDays[WindowsTimer.AppState.Key(saturday)]==120,"overtime tracked without budget");
 Check(state.Left(monday.AddDays(7))==90*60, "next week reset");
+var overtime=new WindowsTimer.AppState{DailyMinutes=60,WeeklyMinutes=120};
+overtime.Charge(monday,"Game",3600);overtime.Record(monday,"Game",1800,true);
+Check(overtime.Used(monday)==5400&&overtime.BudgetUsed(monday)==3600&&overtime.Left(monday.AddDays(1))==3600,"overtime does not consume tomorrow's weekly budget");
 var restored=System.Text.Json.JsonSerializer.Deserialize<WindowsTimer.AppState>(System.Text.Json.JsonSerializer.Serialize(state))!;
 Check(restored.Left(saturday)==0 && restored.PerGame["Game B"]==82*60,"budget survives restart");
 restored.Active=new(){Started=DateTimeOffset.UtcNow,BudgetSeconds=3600,UsedSeconds=1380};
@@ -81,3 +82,35 @@ Reject(metadata("v0.0.2","sha256:bad",100),"reject bad release digest");
 Reject(metadata("v0.0.2",goodHash,0),"reject empty release");
 Reject(metadata("v0.0.2",goodHash,300000001),"reject oversize release");
 Reject(metadata("v0.0.2-beta",goodHash,100),"reject invalid release version");
+
+var stateDir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WindowsTimer-recovery-"+Guid.NewGuid());
+try
+{
+    var path=System.IO.Path.Combine(stateDir,"state.json");var store=new WindowsTimer.StateStore(path);
+    var enrolled=new WindowsTimer.AppState();enrolled.SetPin("654321");enrolled.Hold(monday,"Close");store.Save(enrolled);
+    enrolled.DailyMinutes=77;store.Save(enrolled);
+    System.IO.File.WriteAllText(path,"{broken");
+    var recovered=store.Load();
+    Check(recovered.Hash==enrolled.Hash&&recovered.Held(monday)&&recovered.DailyMinutes==60,"corrupt primary recovers previous PIN and hold");
+    recovered.DailyMinutes=80;store.Save(recovered);
+    System.IO.File.Delete(path);
+    Check(store.Load().Hash==enrolled.Hash,"missing primary recovers PIN");
+    System.IO.File.WriteAllText(path,"{}");System.IO.File.WriteAllText(path+".bak","null");
+    try{store.Load();throw new Exception("corrupt state must fail closed");}catch(System.IO.InvalidDataException){Check(true,"both invalid fail closed without PIN reset");}
+}
+finally{if(System.IO.Directory.Exists(stateDir))System.IO.Directory.Delete(stateDir,true);}
+
+Check(SessionRules.Crossed(599,598,3600)==Warning.None,"production warning does not repeat");
+var pinDir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WindowsTimer-auth-backup-"+Guid.NewGuid());
+try
+{
+    var file=System.IO.Path.Combine(pinDir,"state.json");var pinStore=new WindowsTimer.StateStore(file);
+    var pinState=new WindowsTimer.AppState();pinStore.Save(pinState);
+    pinState.SetPin("123456");pinStore.Save(pinState,true);
+    System.IO.File.WriteAllText(file,"{}");
+    Check(pinStore.Load().Hash==pinState.Hash,"enrollment backup cannot restore blank PIN");
+    pinState.SetPin("654321");pinStore.Save(pinState,true);
+    System.IO.File.Delete(file);
+    Check(pinStore.Load().Hash==pinState.Hash,"PIN change refreshes backup credentials");
+}
+finally{if(System.IO.Directory.Exists(pinDir))System.IO.Directory.Delete(pinDir,true);}

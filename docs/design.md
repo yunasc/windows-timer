@@ -21,3 +21,6 @@ WPF/.NET 10; separate pure clock; separate Windows adapter; overlay layered topm
 - Test close accepted/ignored, process exit before action, inaccessible elevated process, multiple matching game instances; no action on a different executable.
 - Verify history survives normal restart; crash recovery is not implemented. No network activity; verify performance while gaming (CPU/GPU frame-time), sign release binaries in production.
 - Reduced motion static mode, sound off, high contrast, readable countdown; observe actual family use and adjust warning wording/timing without increasing pressure.
+
+## Desktop UI
+Compact light Windows desktop layout, four pages (Timer, Activity, Games, Settings), native window chrome, neutral surfaces and a single blue accent. PIN-gated management, separate timer and budget, searchable game discovery, styled dialogs. No webview or external UI framework.

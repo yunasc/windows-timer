@@ -16,6 +16,13 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("kernel32.dll")] private static extern bool QueryUnbiasedInterruptTime(out ulong ticks);
 
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int max);
+    internal static string Title(IntPtr hwnd)
+    {
+        var title=new System.Text.StringBuilder(512);
+        GetWindowText(hwnd,title,title.Capacity);
+        return title.ToString();
+    }
     internal static TimeSpan Now()
     {
         if (!QueryUnbiasedInterruptTime(out var ticks))
@@ -23,15 +30,32 @@ internal static class Native
         return TimeSpan.FromTicks((long)ticks);
     }
 
-    internal static string? ForegroundPath(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero) return null;
-        GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == 0) return null;
-        try { using var p = Process.GetProcessById((int)pid); return p.MainModule?.FileName; }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException) { return null; }
-    }
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool QueryFullProcessImageName(IntPtr process,uint flags,System.Text.StringBuilder path,ref uint size);
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern bool GetProcessTimes(IntPtr process,out long created,out long exited,out long kernel,out long user);
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern bool TerminateProcess(IntPtr process,uint exitCode);
+    [DllImport("user32.dll",SetLastError=true)] internal static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wparam,IntPtr lparam);
 
+    internal static (string Path,long Created)? Identity(int pid)
+    {
+        var handle=OpenProcess(0x1000,false,(uint)pid);
+        if(handle==IntPtr.Zero)return null;
+        try
+        {
+            var path=new System.Text.StringBuilder(32768);uint size=(uint)path.Capacity;
+            if(!QueryFullProcessImageName(handle,0,path,ref size)||!GetProcessTimes(handle,out long created,out _,out _,out _))return null;
+            return (path.ToString(),created);
+        }
+        finally{CloseHandle(handle);}
+    }
+    internal static bool Terminate(int pid,long expectedCreated)
+    {
+        var handle=OpenProcess(0x1001,false,(uint)pid);
+        if(handle==IntPtr.Zero)return false;
+        try{return GetProcessTimes(handle,out long created,out _,out _,out _)&&created==expectedCreated&&TerminateProcess(handle,1);}
+        finally{CloseHandle(handle);}
+    }
     internal static bool Matches(string? a, string? b) =>
         !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) &&
         string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -39,41 +63,4 @@ internal static class Native
     internal static Screen ScreenFor(IntPtr hwnd) =>
         hwnd == IntPtr.Zero ? Screen.PrimaryScreen! : Screen.FromHandle(hwnd);
 
-    // Every action is restricted to the explicitly selected executable and current Windows session.
-    internal static string ActOnGame(string path, string action)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return "Select a game executable first.";
-        using var self = Process.GetCurrentProcess();
-        int matched = 0, requested = 0, failed = 0;
-        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
-        {
-            using (p)
-            {
-                try
-                {
-                    if (p.Id == self.Id || p.SessionId != self.SessionId ||
-                        !Matches(p.MainModule?.FileName, path)) continue;
-                    // Keep the process handle open; recheck window ownership before minimizing.
-                    _ = p.Handle;
-                    matched++;
-                    bool ok;
-                    switch (action)
-                    {
-                        case "Minimize":
-                            var hwnd = p.MainWindowHandle;
-                            GetWindowThreadProcessId(hwnd, out var owner);
-                            ok = hwnd != IntPtr.Zero && owner == (uint)p.Id && ShowWindowAsync(hwnd, 6);
-                            break;
-                        case "Close": ok = p.CloseMainWindow(); break;
-                        case "Force terminate": p.Kill(); ok = true; break;
-                        default: ok = false; break;
-                    }
-                    if (ok) requested++; else failed++;
-                }
-                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
-                { failed++; }
-            }
-        }
-        return $"Matched {matched}; requests sent {requested}; failed/inaccessible {failed}. Requests are not proof of exit.";
-    }
 }

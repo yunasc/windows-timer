@@ -1,5 +1,6 @@
 namespace WindowsTimer.Core;
 
+public enum Warning { None, Half, TenMinutes, FiveMinutes, OneMinute, TenSeconds, Expired }
 public enum OverlayStage { None, Orange, Red, Final, Finished }
 public static class SessionRules
 {

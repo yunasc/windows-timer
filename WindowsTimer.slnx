@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="TimerCore/TimerCore.csproj" />
+  <Project Path="TimerCore.Tests/TimerCore.Tests.csproj" />
+  <Project Path="WindowsTimer/WindowsTimer.csproj" />
+</Solution>

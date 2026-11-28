@@ -65,11 +65,13 @@ internal static class WindowsSmoke
             {
                 var gameWindow=WaitWindow(game);var unrelatedWindow=WaitWindow(unrelated);
                 var rule=new GameRule("Synthetic game",gamePath);
+                Check(string.Equals(Native.Identity(game.Id)?.Path,gamePath,StringComparison.OrdinalIgnoreCase),"limited access native image path");
                 Check(GameDiscovery.Matches(rule,game)&&!GameDiscovery.Matches(rule,unrelated),"exact process identity");
+                Check(GameDiscovery.ActForeground(rule,"Close",unrelatedWindow).StartsWith("Action failed")&&!unrelated.HasExited,"foreground action rejects unrelated window");
                 var sessionStore=new StateStore(Path.Combine(temp,"session.json"));
                 var sessionState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
                 sessionState.SetPin("123456");sessionState.Games.Add(rule);sessionStore.Save(sessionState);
-                new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check);
+                new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check,Path.Combine(Path.GetDirectoryName(Path.GetFullPath(log))!,"ui-preview"));
                 GameDiscovery.Act(rule,"Minimize");
                 Check(System.Threading.SpinWait.SpinUntil(()=>IsIconic(gameWindow),5000),"real game window minimized");
                 GameDiscovery.Act(rule,"Close");
@@ -79,6 +81,10 @@ internal static class WindowsSmoke
                 finally{if(!second.HasExited){second.Kill();second.WaitForExit();}}
             }
             finally{foreach(var child in new[]{game,unrelated})if(!child.HasExited){child.Kill();child.WaitForExit();}}
+            var updateDir=Path.Combine(temp,"updates");Directory.CreateDirectory(updateDir);
+            foreach(var name in new[]{"update-helper-old.exe","WindowsTimer-0.0.1.exe","WindowsTimer-0.0.2.exe.part","keep.txt"})File.WriteAllText(Path.Combine(updateDir,name),"test");
+            Updater.Cleanup(updateDir);
+            Check(Directory.GetFiles(updateDir).Length==1&&File.Exists(Path.Combine(updateDir,"keep.txt")),"update cleanup preserves unrelated files");
             var oldPath=Path.Combine(temp,"old.bin");var newPath=Path.Combine(temp,"new.bin");
             File.WriteAllText(oldPath,"previous");File.WriteAllText(newPath,"next");
             var nextHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(newPath)));

@@ -91,17 +91,22 @@ internal sealed class AppState
     public bool Verify(string pin, DateTimeOffset now)
     {
         if (now < RetryAfter) return false;
-        bool ok = pin.Length <= 12 && CryptographicOperations.FixedTimeEquals(
-            Derive(pin, Convert.FromBase64String(Salt)), Convert.FromBase64String(Hash));
+        bool ok=CheckPin(pin,Salt,Hash);
+        RecordPinAttempt(ok,now);
+        return ok;
+    }
+    internal static bool CheckPin(string pin,string salt,string hash)=>pin.Length<=12&&CryptographicOperations.FixedTimeEquals(Derive(pin,Convert.FromBase64String(salt)),Convert.FromBase64String(hash));
+    internal void RecordPinAttempt(bool ok,DateTimeOffset now)
+    {
         if (ok) { FailedAttempts = 0; RetryAfter = default; }
         else { FailedAttempts++; RetryAfter = now.AddSeconds(Math.Min(300, 2 * Math.Pow(2, Math.Min(FailedAttempts - 1, 8)))); }
-        return ok;
     }
     public static DateOnly Monday(DateOnly day) => day.AddDays(-((int)day.DayOfWeek + 6) % 7);
     public static string Key(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public double Used(DateOnly day) => Days.GetValueOrDefault(Key(day));
-    public double WeekUsed(DateOnly day) => Enumerable.Range(0, 7).Sum(i => Used(Monday(day).AddDays(i)));
-    public double Left(DateOnly day) => Math.Max(0, Math.Min(DailyMinutes * 60 - Used(day), WeeklyMinutes * 60 - WeekUsed(day)));
+    public double BudgetUsed(DateOnly day) => Math.Max(0,Used(day)-OvertimeDays.GetValueOrDefault(Key(day)));
+    public double WeekUsed(DateOnly day) => Enumerable.Range(0, 7).Sum(i => BudgetUsed(Monday(day).AddDays(i)));
+    public double Left(DateOnly day) => Math.Max(0, Math.Min(DailyMinutes * 60 - BudgetUsed(day), WeeklyMinutes * 60 - WeekUsed(day)));
     public double Charge(DateOnly day, string game, double seconds)
     {
         double n = Math.Max(0, Math.Min(seconds, Left(day)));
@@ -122,18 +127,62 @@ internal sealed class StateStore
     internal StateStore(string? file=null){path=file??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","state.json");}
     public AppState Load()
     {
-        if (!File.Exists(path)) return new();
-        return JsonSerializer.Deserialize<AppState>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid timer state.");
+        try
+        {
+            var primary=Read(path);
+            // Upgrade existing installs to backup protection even before the next checkpoint.
+            if(!File.Exists(path+".bak"))
+                try{WriteTemp(primary,path+".bak.tmp");File.Move(path+".bak.tmp",path+".bak",true);}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            return primary;
+        }
+        catch(Exception primary) when(primary is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
+        {
+            try
+            {
+                var recovered=Read(path+".bak");
+                // Repair main atomically without replacing the known-good backup with damaged bytes.
+                WriteTemp(recovered,path+".recover");
+                File.Move(path+".recover",path,true);
+                return recovered;
+            }
+            catch(Exception backup) when(backup is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
+            {
+                if(Missing(primary)&&Missing(backup))return new();
+                throw new InvalidDataException("Neither state.json nor its backup is readable. Restore a valid backup; PIN will not be reset.",new AggregateException(primary,backup));
+            }
+        }
     }
-    public void Save(AppState state)
+    private static bool Missing(Exception e)=>e is FileNotFoundException or DirectoryNotFoundException;
+    private static AppState Read(string file)
+    {
+        var json=File.ReadAllText(file);
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object||!doc.RootElement.TryGetProperty("Hash",out _)||!doc.RootElement.TryGetProperty("Salt",out _))
+            throw new InvalidDataException("Missing state/PIN fields.");
+        var state=JsonSerializer.Deserialize<AppState>(json)??throw new InvalidDataException("Invalid timer state.");
+        if(state.Hash==null||state.Salt==null||state.Days==null||state.OvertimeDays==null||state.Games==null||state.History==null||state.ActivityDays==null||state.ActivityFolders==null||state.PerGame==null)
+            throw new InvalidDataException("Invalid state fields.");
+        if((state.Hash.Length==0)!=(state.Salt.Length==0)||state.Hash.Length>0&&(Convert.FromBase64String(state.Hash).Length!=32||Convert.FromBase64String(state.Salt).Length!=32))
+            throw new InvalidDataException("Invalid PIN data.");
+        return state;
+    }
+    public void Save(AppState state,bool refreshBackup=false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp = path + ".tmp";
+        WriteTemp(state,tmp);
+        if(File.Exists(path))File.Replace(tmp,path,path+".bak",true);
+        else{File.Move(tmp,path);refreshBackup=true;}
+        if(refreshBackup||!File.Exists(path+".bak")){WriteTemp(state,path+".bak.tmp");File.Move(path+".bak.tmp",path+".bak",true);}
+    }
+    private static void WriteTemp(AppState state,string tmp)
+    {
         using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
             JsonSerializer.Serialize(stream, state);
             stream.Flush(true);
         }
-        File.Move(tmp, path, true);
+
     }
 }
