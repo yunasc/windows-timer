@@ -22,16 +22,6 @@ internal static class ActivityTracker
     {
         string exe=Path.GetFileName(path);
         if(approved!=null)return new("Games",approved.Name);
-        bool java=exe.Equals("java.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("javaw.exe",StringComparison.OrdinalIgnoreCase);
-        if((java&&(minecraftJava||(title.StartsWith("Minecraft",StringComparison.OrdinalIgnoreCase)&&!title.StartsWith("Minecraft Launcher",StringComparison.OrdinalIgnoreCase))))
-          || exe.Equals("Minecraft.Windows.exe",StringComparison.OrdinalIgnoreCase)
-          || (appId??"").StartsWith("Microsoft.MinecraftUWP_",StringComparison.OrdinalIgnoreCase))
-            return new("Games","Minecraft");
-        if(exe.Equals("RobloxPlayerBeta.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("RobloxPlayer.exe",StringComparison.OrdinalIgnoreCase))return new("Games","Roblox");
-        if(exe.Equals("BF2142.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("bf2142-recomp.exe",StringComparison.OrdinalIgnoreCase))return new("Games","Battlefield 2142");
-        if(youtube&&new[]{"chrome.exe","msedge.exe","firefox.exe","brave.exe","opera.exe","vivaldi.exe"}.Contains(exe,StringComparer.OrdinalIgnoreCase)
-            &&(title.Contains(" - YouTube",StringComparison.OrdinalIgnoreCase)||title.Contains(" — YouTube",StringComparison.OrdinalIgnoreCase)||title.StartsWith("YouTube",StringComparison.OrdinalIgnoreCase)))
-            return new("Video","YouTube");
         foreach(var folder in folders)
         {
             try
@@ -42,6 +32,16 @@ internal static class ActivityTracker
             }
             catch(Exception e) when(e is ArgumentException or IOException or NotSupportedException){}
         }
+        bool java=exe.Equals("java.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("javaw.exe",StringComparison.OrdinalIgnoreCase);
+        if((java&&(minecraftJava||(title.StartsWith("Minecraft",StringComparison.OrdinalIgnoreCase)&&!title.StartsWith("Minecraft Launcher",StringComparison.OrdinalIgnoreCase))))
+          || exe.Equals("Minecraft.Windows.exe",StringComparison.OrdinalIgnoreCase)
+          || (appId??"").StartsWith("Microsoft.MinecraftUWP_",StringComparison.OrdinalIgnoreCase))
+            return new("Games","Minecraft");
+        if(exe.Equals("RobloxPlayerBeta.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("RobloxPlayer.exe",StringComparison.OrdinalIgnoreCase))return new("Games","Roblox");
+        if(exe.Equals("BF2142.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("bf2142-recomp.exe",StringComparison.OrdinalIgnoreCase))return new("Games","Battlefield 2142");
+        if(youtube&&new[]{"chrome.exe","msedge.exe","firefox.exe","brave.exe","opera.exe","vivaldi.exe"}.Contains(exe,StringComparer.OrdinalIgnoreCase)
+            &&(title.Contains(" - YouTube",StringComparison.OrdinalIgnoreCase)||title.Contains(" — YouTube",StringComparison.OrdinalIgnoreCase)||title.StartsWith("YouTube",StringComparison.OrdinalIgnoreCase)))
+            return new("Video","YouTube");
         return null;
     }
 }

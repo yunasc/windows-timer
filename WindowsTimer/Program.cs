@@ -68,6 +68,9 @@ internal sealed class Dashboard : Window
     private string? activityPath, activityAppId;
     private bool minecraftJava;
     private bool activityDirty;
+    private ActivityFolder[] steamFolders=Array.Empty<ActivityFolder>();
+    private bool scanningSteam;
+    private TimeSpan nextSteamScan;
 
     internal Dashboard()
     {
@@ -216,6 +219,13 @@ internal sealed class Dashboard : Window
         state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();
     }
     private void RemoveGame(){if(!Authorized()||games.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
+    private async void ScanSteam()
+    {
+        scanningSteam=true;nextSteamScan=Native.Now()+TimeSpan.FromMinutes(15);
+        try{steamFolders=(await Task.Run(GameDiscovery.SteamActivityFolders)).ToArray();}
+        catch(Exception){/* Optional catalog unavailable; explicit rules still work. */}
+        finally{scanningSteam=false;}
+    }
     private void AddFolder()
     {
         if(!Authorized())return;
@@ -269,8 +279,9 @@ internal sealed class Dashboard : Window
         
         if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;previousActivity=null;return;}
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;previousActivity=null;overlay.Hide();return;}
+        if(!scanningSteam&&now>=nextSteamScan)ScanSteam();
         var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
-        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders,state.TrackYouTube||state.YouTubeBudget,minecraftJava);
+        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders.Concat(steamFolders),state.TrackYouTube||state.YouTubeBudget,minecraftJava);
         if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&activity==previousActivity&&delta<=2)
         {
             state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
@@ -350,7 +361,7 @@ internal sealed class Dashboard : Window
     private void SessionSwitch(object sender,SessionSwitchEventArgs e)
     {
         Dispatcher.BeginInvoke(new Action(()=>{
-            if(e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect){locked=true;wasCharging=false;LockParent();overlay.Hide();Save();}
+            if(e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect){locked=true;wasCharging=false;previousActivity=null;LockParent();overlay.Hide();Save();}
             else if(e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect){locked=false;wasCharging=false;lastTick=Native.Now();lastWall=DateTimeOffset.UtcNow;}
         }));
     }

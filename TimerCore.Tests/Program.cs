@@ -53,3 +53,5 @@ var stats = new WindowsTimer.AppState();
 stats.RecordActivity(monday,"Games","Minecraft",60);
 stats.RecordActivity(monday.AddDays(1),"Video","YouTube",120);
 Check(stats.ActivityBetween(monday,monday.AddDays(6)).Values.Sum()==180&&stats.Used(monday)==0,"passive activity does not spend budget");
+
+Check(WindowsTimer.ActivityTracker.Classify(System.IO.Path.Combine(folders[0].Path,"bf2142-recomp.exe"),"Battlefield 2142",null,null,folders,true)?.Name=="Custom engine","explicit folder overrides generic known game");
