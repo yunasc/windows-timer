@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -22,16 +21,9 @@ internal static class Updater
         using var meta=await http.GetAsync(Api+"/releases/latest");
         if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("No public release available yet.");
         meta.EnsureSuccessStatusCode();
-        using var doc=JsonDocument.Parse(await meta.Content.ReadAsStringAsync());
-        var root=doc.RootElement;
-        if(!Version.TryParse(root.GetProperty("tag_name").GetString()?.TrimStart('v'),out var latest))return null;
-        var version=new Version(latest.Major,latest.Minor,Math.Max(0,latest.Build),0);
-        if(version<=CurrentVersion)return null;
-        var asset=root.GetProperty("assets").EnumerateArray().FirstOrDefault(x=>x.GetProperty("name").GetString()=="WindowsTimer.exe");
-        if(asset.ValueKind==JsonValueKind.Undefined)throw new InvalidDataException("Release executable missing.");
-        var digest=asset.GetProperty("digest").GetString()??"";
-        if(!digest.StartsWith("sha256:")||digest.Length!=71||!digest[7..].All(Uri.IsHexDigit))throw new InvalidDataException("Release SHA-256 missing.");
-        var size=asset.GetProperty("size").GetInt64();if(size<=0||size>300_000_000)throw new InvalidDataException("Unexpected release size.");
+        var release=WindowsTimer.Core.ReleaseInfo.Parse(await meta.Content.ReadAsStringAsync(),CurrentVersion);
+        if(release==null)return null;
+        var version=release.Version;var digest=release.Hash;var size=release.Size;
         Directory.CreateDirectory(Root);
         var staged=Path.Combine(Root,"WindowsTimer-"+version.ToString(3)+".exe");
         var temp=staged+".part";
@@ -44,11 +36,11 @@ internal static class Updater
             while((n=await src.ReadAsync(buffer))>0){count+=n;if(count>size)throw new InvalidDataException("Release size exceeded.");await dst.WriteAsync(buffer.AsMemory(0,n));}
             if(count!=size)throw new InvalidDataException("Incomplete download.");
         }
-        if(!Verify(temp,digest[7..])){File.Delete(temp);throw new InvalidDataException("Release checksum mismatch.");}
+        if(!Verify(temp,digest)){File.Delete(temp);throw new InvalidDataException("Release checksum mismatch.");}
         File.Move(temp,staged,true);
-        return (staged,digest[7..]);
+        return (staged,digest);
     }
-    private static bool Verify(string path,string hash)
+    internal static bool Verify(string path,string hash)
     {
         using var stream=File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).Equals(hash,StringComparison.OrdinalIgnoreCase);

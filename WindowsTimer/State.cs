@@ -42,6 +42,13 @@ internal sealed class AppState
     public bool AutoUpdate { get; set; } = true;
     public bool TrackActivity { get; set; } = true;
     public bool EnforceLimits { get; set; } = true;
+    public bool FullScreenEnd { get; set; } = true;
+    public string? SessionHoldDay { get; set; }
+    public string? SessionHoldAction { get; set; }
+    public bool Held(DateOnly day) => SessionHoldDay == Key(day);
+    public bool MayStart(DateOnly day) => EnforceLimits && !Held(day) && Left(day)>0;
+    public void Hold(DateOnly day,string action){SessionHoldDay=Key(day);SessionHoldAction=action;}
+    public void ReleaseHold(){SessionHoldDay=null;SessionHoldAction=null;}
     public bool TrackYouTube { get; set; } = true;
     public bool YouTubeBudget { get; set; }
     public List<ActivityFolder> ActivityFolders { get; set; } = new();
@@ -111,7 +118,8 @@ internal sealed class AppState
 }
 internal sealed class StateStore
 {
-    private readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsTimer", "state.json");
+    private readonly string path;
+    internal StateStore(string? file=null){path=file??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","state.json");}
     public AppState Load()
     {
         if (!File.Exists(path)) return new();

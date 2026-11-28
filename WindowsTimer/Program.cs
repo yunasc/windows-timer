@@ -18,6 +18,7 @@ internal static class Program
 {
     [STAThread] public static void Main(string[] args)
     {
+        if(args.Length==2&&args[0]=="--smoke-test"){Environment.ExitCode=WindowsSmoke.Run(args[1]);return;}
         if(Updater.TryApply(args))return;
         using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
         if (!first) return;
@@ -45,7 +46,7 @@ internal sealed class Dashboard : Window
     private readonly TextBox daily=new(), weekly=new(), duration=new();
     private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
     private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
-    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"}, trackActivity=new(){Content="Track entertainment"}, enforceLimits=new(){Content="Enforce limits"}, trackYouTube=new(){Content="Track YouTube (estimated)"}, youtubeBudget=new(){Content="YouTube shares budget"};
+    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"}, fullEnd=new(){Content="Full-screen end notice"}, trackActivity=new(){Content="Track entertainment"}, enforceLimits=new(){Content="Enforce limits"}, trackYouTube=new(){Content="Track YouTube (estimated)"}, youtubeBudget=new(){Content="YouTube shares budget"};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly Overlay overlay=new();
     private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
@@ -64,6 +65,7 @@ internal sealed class Dashboard : Window
     private bool checkingUpdate;
     private TimeSpan nextUpdateCheck;
     private bool suppressedUntilLeave;
+    private TimeSpan lastBlockAttempt;
     private Activity? previousActivity;
     private string? activityPath, activityAppId;
     private bool minecraftJava;
@@ -92,12 +94,12 @@ internal sealed class Dashboard : Window
         parentPanel.Children.Add(Heading("Parent settings"));
         parentPanel.Children.Add(Row(new TextBlock{Text="Daily min"},daily,new TextBlock{Text="Weekly min"},weekly,new TextBlock{Text="Session min"},duration));
         foreach(var t in new[]{daily,weekly,duration}) t.Width=65;
-        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login,autoUpdate));
+        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login,autoUpdate,fullEnd));
         parentPanel.Children.Add(Row(trackActivity,enforceLimits,trackYouTube,youtubeBudget));
         parentPanel.Children.Add(Row(Button("Add custom build folder (statistics)",AddFolder),Button("Manage build folders",ManageFolders)));
         parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
         parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
-        parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
+        parentPanel.Children.Add(Row(Button("Allow next session",ReleaseHold),Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
         parentPanel.Children.Add(Row(Button("Check for updates",()=>CheckUpdates(true)),new TextBlock{Text="Version "+Updater.CurrentVersion.ToString(3)}));
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Open timer",null,(_,_)=>Dispatcher.Invoke(ShowDashboard));
@@ -162,7 +164,7 @@ internal sealed class Dashboard : Window
     private void SyncSettings()
     {
         daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
-        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;autoUpdate.IsChecked=state.AutoUpdate;trackActivity.IsChecked=state.TrackActivity;enforceLimits.IsChecked=state.EnforceLimits;trackYouTube.IsChecked=state.TrackYouTube;youtubeBudget.IsChecked=state.YouTubeBudget;
+        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;autoUpdate.IsChecked=state.AutoUpdate;fullEnd.IsChecked=state.FullScreenEnd;trackActivity.IsChecked=state.TrackActivity;enforceLimits.IsChecked=state.EnforceLimits;trackYouTube.IsChecked=state.TrackYouTube;youtubeBudget.IsChecked=state.YouTubeBudget;
         var selected=games.SelectedItem as GameRule;games.ItemsSource=state.Games.ToArray();games.SelectedItem=selected??state.Games.FirstOrDefault();
         if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
     }
@@ -173,8 +175,8 @@ internal sealed class Dashboard : Window
         if((string)action.SelectedItem=="Force terminate"&&MessageBox.Show(this,"Force termination can lose progress. Enable?","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         if(!Authorized())return;
         state.DailyMinutes=d;state.WeeklyMinutes=w;state.SessionMinutes=s;state.Mode=(string)mode.SelectedItem;state.Action=(string)action.SelectedItem;
-        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;state.AutoUpdate=autoUpdate.IsChecked==true;state.TrackActivity=trackActivity.IsChecked==true;state.EnforceLimits=enforceLimits.IsChecked==true;state.TrackYouTube=trackYouTube.IsChecked==true;state.YouTubeBudget=youtubeBudget.IsChecked==true;
-        if(!state.EnforceLimits&&state.Active!=null)Finish("Limits disabled by parent");
+        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;state.AutoUpdate=autoUpdate.IsChecked==true;state.FullScreenEnd=fullEnd.IsChecked==true;state.TrackActivity=trackActivity.IsChecked==true;state.EnforceLimits=enforceLimits.IsChecked==true;state.TrackYouTube=trackYouTube.IsChecked==true;state.YouTubeBudget=youtubeBudget.IsChecked==true;
+        if(!state.EnforceLimits){state.ReleaseHold();if(state.Active!=null)Finish("Limits disabled by parent");}
         try
         {
             using var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -255,6 +257,7 @@ internal sealed class Dashboard : Window
         if(saveFailed||string.IsNullOrEmpty(state.Hash)||state.Active!=null||!state.EnforceLimits)return;
         if(g==null&&(state.Mode!="Manual timer"||state.Action!="Warn only")){status.Text="Choose an approved game.";return;}
         if(g!=null&&!state.Games.Contains(g)&&!(g==ActivityTracker.VideoRule&&state.YouTubeBudget))return;
+        if(!state.MayStart(Today())){status.Text=state.Held(Today())?"Session finished. Ask a parent to allow the next session.":"Daily or weekly budget exhausted.";return;}
         double seconds=Math.Min(state.SessionMinutes*60,state.Left(Today()));
         if(seconds<=0){status.Text="Daily or weekly budget exhausted.";return;}
         state.Active=new(){Started=DateTimeOffset.Now,Game=g,BudgetSeconds=seconds,Mode=state.Mode,Action=state.Action};
@@ -282,7 +285,7 @@ internal sealed class Dashboard : Window
         if(!scanningSteam&&now>=nextSteamScan)ScanSteam();
         var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
         var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders.Concat(steamFolders),state.TrackYouTube||state.YouTubeBudget,minecraftJava);
-        if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&activity==previousActivity&&delta<=2)
+        if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&SessionRules.ChargeSample(activity==previousActivity,true,delta,false))
         {
             state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
         }
@@ -296,24 +299,33 @@ internal sealed class Dashboard : Window
         var day=Today();
         if(state.Active==null)
         {
-            bool overtime=fg!=null&&(state.Left(day)<=0||suppressedUntilLeave);
+            bool overtime=fg!=null&&(state.Left(day)<=0||state.Held(day)||suppressedUntilLeave);
             if(overtime&&fg!=null)
             {
                 if(overtimeActive&&delta<=2)state.Record(day,fg.Name,delta,true);
                 overtimeActive=true;
-                if(blockedGame!=fg||blockedDay!=day||blockedWindow!=hwnd)
+                bool changed=blockedGame!=fg||blockedDay!=day||blockedWindow!=hwnd;
+                if(changed)
                 {
                     blockedGame=fg;blockedDay=day;blockedWindow=hwnd;
                     Notify("Gaming time used up.");
-                    if(state.Action!="Warn only"&&fg!=ActivityTracker.VideoRule)status.Text=GameDiscovery.Act(fg,state.Action);
+                }
+                string blockedAction=state.Held(day)?state.SessionHoldAction??state.Action:state.Action;
+                if((changed||now-lastBlockAttempt>=TimeSpan.FromSeconds(5))&&blockedAction!="Warn only"&&fg!=ActivityTracker.VideoRule)
+                {
+                    lastBlockAttempt=now;
+                    status.Text=GameDiscovery.Act(fg,blockedAction);
                 }
                 if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
-                overlay.Render(Native.ScreenFor(hwnd),"Gaming time used up",true,true,false,now);return;
+                if(Native.GetForegroundWindow()==hwnd)
+                    overlay.Render(Native.ScreenFor(hwnd),"Gaming time is up\nAsk a parent for another session",true,true,false,now,state.FullScreenEnd&&blockedAction!="Warn only");
+                else overlay.Hide();
+                return;
             }
             overtimeActive=false;
-            if(endUntil>now){overlay.Render(Native.ScreenFor(hwnd),"Session finished. Thanks for playing!",false,false,false,now);return;}
+            if(endUntil>now&&fg!=null){overlay.Render(Native.ScreenFor(hwnd),"Session finished. Thanks for playing!",false,false,false,now,state.FullScreenEnd);return;}
             overlay.Hide();
-            if(state.AutoStart&&fg!=null&&!suppressedUntilLeave&&state.Left(day)>0)Start(fg);
+            if(state.AutoStart&&fg!=null&&!suppressedUntilLeave&&state.MayStart(day))Start(fg);
             else if(now-lastBudgetRefresh>=TimeSpan.FromSeconds(15)){RefreshBudget();lastBudgetRefresh=now;}
             return;
         }
@@ -322,8 +334,8 @@ internal sealed class Dashboard : Window
         bool charging=!a.Paused&&(a.Mode=="Manual timer"||fg!=null);
         string gameName=fg?.Name??a.Game?.Name??"Manual";
         if(charging&&!a.GamesPlayed.Contains(gameName))a.GamesPlayed.Add(gameName);
-        double before=Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(day));
-        if(charging&&wasCharging)
+        double before=SessionRules.EffectiveRemaining(a.BudgetSeconds,a.UsedSeconds,state.Left(day));
+        if(SessionRules.ChargeSample(wasCharging,charging,delta,a.Mode=="Manual timer"))
         {
             // Exclude long ambiguous gaps in foreground mode; apportion midnight by local date.
             if(delta<=2||a.Mode=="Manual timer")
@@ -341,20 +353,25 @@ internal sealed class Dashboard : Window
             }
         }
         wasCharging=charging;
-        double left=Math.Max(0,Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(day)));
+        double left=SessionRules.EffectiveRemaining(a.BudgetSeconds,a.UsedSeconds,state.Left(day));
         countdown.Text=Format(left);progress.Value=Math.Clamp(a.UsedSeconds/a.BudgetSeconds,0,1);tray.Text="Windows Timer · "+countdown.Text;
         if(left<=0.001)
         {
-            var g=fg??a.Game;var policy=a.Action;Finish("Expired: "+policy);
+            var g=fg??a.Game;var policy=a.Action;state.Hold(day,policy);Finish("Expired: "+policy);
             Notify("Time is up. Thanks for playing.");
-            if(g!=null&&g!=ActivityTracker.VideoRule&&policy!="Warn only")status.Text=GameDiscovery.Act(g,policy);
+            if(fg!=null&&state.FullScreenEnd)overlay.Render(Native.ScreenFor(hwnd),"Time is up. Thanks for playing!",false,false,false,now,true);
+            if(g!=null&&g!=ActivityTracker.VideoRule&&policy!="Warn only"){lastBlockAttempt=now;status.Text=GameDiscovery.Act(g,policy);}
             endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;blockedWindow=hwnd;return;
         }
-        string warning=before>10&&left<=10?"Time is almost up":before>60&&left<=60?"Save your progress":before>300&&left<=300?"Finish your match":before>600&&left<=600?"Plan your last match":before>a.BudgetSeconds/2&&left<=a.BudgetSeconds/2?"Half of your session remains":"";
+        string warning=SessionRules.Crossed(before,left,a.BudgetSeconds) switch
+        {
+            Warning.TenSeconds=>"Time is almost up",Warning.OneMinute=>"Save your progress",Warning.FiveMinutes=>"Finish your match",
+            Warning.TenMinutes=>"Plan your last match",Warning.Half=>"Half of your session remains",_=>""
+        };
         if(warning!=""){Notify(warning);transient=warning;transientUntil=now+TimeSpan.FromSeconds(5);}
         status.Text=a.Paused?"Paused by parent":charging?"Counting play time · "+gameName:"Waiting for an approved game";
-        bool edge=left<=300;
-        if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,left<=60,state.Pulse&&left<=10,now);
+        var stage=SessionRules.Stage(left);bool edge=stage!=OverlayStage.None;
+        if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,stage is OverlayStage.Red or OverlayStage.Final,state.Pulse&&stage==OverlayStage.Final,now);
         else overlay.Hide();
         if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
     }
@@ -372,6 +389,7 @@ internal sealed class Dashboard : Window
         state.History.Add(new(a.Started,DateTimeOffset.Now,a.GamesPlayed.Count==0?a.Game?.Name??"Manual":string.Join(" + ",a.GamesPlayed),a.Mode,a.BudgetSeconds/60,a.UsedSeconds/60,reason));
         state.Active=null;wasCharging=false;suppressedUntilLeave=true;overlay.Hide();Save();Refresh();status.Text=reason;
     }
+    private void ReleaseHold(){if(!Authorized())return;state.ReleaseHold();suppressedUntilLeave=false;blockedGame=null;endUntil=TimeSpan.Zero;overlay.Hide();Save();Refresh();status.Text=state.Left(Today())>0?"Next session allowed.":"Daily or weekly budget exhausted.";}
     private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
     private void TogglePause(){if(!Authorized()||state.Active is not {} a)return;a.Paused=!a.Paused;wasCharging=false;lastTick=Native.Now();Save();}
     private void GameAction(string what){if(!Authorized())return;var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;if(Authorized())status.Text=GameDiscovery.Act(g,what);}
@@ -383,7 +401,7 @@ internal sealed class Dashboard : Window
         {
             var update=await Updater.DownloadAsync();
             if(update==null){if(manual)status.Text="No newer release.";return;}
-            if(state.Active==null&&previousActivity==null&&!locked&&(manual?Authorized():state.AutoUpdate)&&Save())
+            if(SessionRules.CanApplyUpdate(state.Active!=null,previousActivity!=null,locked)&&(manual?Authorized():state.AutoUpdate)&&Save())
             {
                 Updater.Apply(update.Value.Path,update.Value.Hash);
                 allowExit=true;Close();
