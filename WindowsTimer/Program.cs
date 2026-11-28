@@ -33,6 +33,8 @@ internal sealed class Dashboard : Window
     private readonly TextBlock countdown = new() { FontSize=60, Foreground=Brushes.White, FontWeight=FontWeights.Light };
     private readonly TextBlock status = new() { TextWrapping=TextWrapping.Wrap, Foreground=Brushes.Gainsboro };
     private readonly TextBlock totals = new() { Foreground=Brushes.White, FontSize=16, TextWrapping=TextWrapping.Wrap };
+    private readonly TextBlock activityStats = new() { Foreground=Brushes.Gainsboro, TextWrapping=TextWrapping.Wrap };
+    private readonly TextBlock activityNow = new() { Foreground=Brushes.Gainsboro };
     private readonly TextBlock gameStats = new() { Foreground=Brushes.Gainsboro, TextWrapping=TextWrapping.Wrap };
     private readonly TextBlock auth = new() { Foreground=Brushes.Gainsboro };
     private readonly ProgressBar progress = new() { Height=9, Minimum=0, Maximum=1 };
@@ -43,7 +45,7 @@ internal sealed class Dashboard : Window
     private readonly TextBox daily=new(), weekly=new(), duration=new();
     private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
     private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
-    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"};
+    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"}, trackActivity=new(){Content="Track entertainment"}, enforceLimits=new(){Content="Enforce limits"}, trackYouTube=new(){Content="Track YouTube (estimated)"}, youtubeBudget=new(){Content="YouTube shares budget"};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly Overlay overlay=new();
     private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
@@ -62,6 +64,9 @@ internal sealed class Dashboard : Window
     private bool checkingUpdate;
     private TimeSpan nextUpdateCheck;
     private bool suppressedUntilLeave;
+    private Activity? previousActivity;
+    private string? activityPath, activityAppId;
+    private bool activityDirty;
 
     internal Dashboard()
     {
@@ -75,6 +80,7 @@ internal sealed class Dashboard : Window
         root.Children.Add(countdown); root.Children.Add(progress); root.Children.Add(status);
         root.Children.Add(Row(games,Button("Start",()=>Start(games.SelectedItem as GameRule)),Button("Finish early",()=>Finish("Finished early")),Button("To tray",Hide)));
         root.Children.Add(Heading("Time budget")); root.Children.Add(totals); root.Children.Add(weekBars); root.Children.Add(gameStats);
+        root.Children.Add(Heading("Entertainment activity (including without timer)"));root.Children.Add(activityNow);root.Children.Add(activityStats);
         root.Children.Add(Heading("Recent sessions"));
         foreach(var (label,path) in new[]{("Started","Started"),("Game","Game"),("Played (min)","PlayedMinutes"),("Reason","Reason")})
             history.Columns.Add(new DataGridTextColumn{Header=label,Binding=new System.Windows.Data.Binding(path),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
@@ -83,6 +89,8 @@ internal sealed class Dashboard : Window
         parentPanel.Children.Add(Row(new TextBlock{Text="Daily min"},daily,new TextBlock{Text="Weekly min"},weekly,new TextBlock{Text="Session min"},duration));
         foreach(var t in new[]{daily,weekly,duration}) t.Width=65;
         parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login,autoUpdate));
+        parentPanel.Children.Add(Row(trackActivity,enforceLimits,trackYouTube,youtubeBudget));
+        parentPanel.Children.Add(Row(Button("Add custom build folder (statistics)",AddFolder),Button("Manage build folders",ManageFolders)));
         parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
         parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
         parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
@@ -150,7 +158,7 @@ internal sealed class Dashboard : Window
     private void SyncSettings()
     {
         daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
-        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;autoUpdate.IsChecked=state.AutoUpdate;
+        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;autoUpdate.IsChecked=state.AutoUpdate;trackActivity.IsChecked=state.TrackActivity;enforceLimits.IsChecked=state.EnforceLimits;trackYouTube.IsChecked=state.TrackYouTube;youtubeBudget.IsChecked=state.YouTubeBudget;
         var selected=games.SelectedItem as GameRule;games.ItemsSource=state.Games.ToArray();games.SelectedItem=selected??state.Games.FirstOrDefault();
         if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
     }
@@ -161,7 +169,8 @@ internal sealed class Dashboard : Window
         if((string)action.SelectedItem=="Force terminate"&&MessageBox.Show(this,"Force termination can lose progress. Enable?","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         if(!Authorized())return;
         state.DailyMinutes=d;state.WeeklyMinutes=w;state.SessionMinutes=s;state.Mode=(string)mode.SelectedItem;state.Action=(string)action.SelectedItem;
-        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;state.AutoUpdate=autoUpdate.IsChecked==true;
+        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;state.AutoUpdate=autoUpdate.IsChecked==true;state.TrackActivity=trackActivity.IsChecked==true;state.EnforceLimits=enforceLimits.IsChecked==true;state.TrackYouTube=trackYouTube.IsChecked==true;state.YouTubeBudget=youtubeBudget.IsChecked==true;
+        if(!state.EnforceLimits&&state.Active!=null)Finish("Limits disabled by parent");
         try
         {
             using var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -206,12 +215,35 @@ internal sealed class Dashboard : Window
         state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();
     }
     private void RemoveGame(){if(!Authorized()||games.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
+    private void AddFolder()
+    {
+        if(!Authorized())return;
+        using var picker=new Forms.FolderBrowserDialog{Description="Choose a dedicated game build folder"};
+        if(picker.ShowDialog()!=Forms.DialogResult.OK||!Authorized())return;
+        string folder=Path.GetFullPath(picker.SelectedPath);
+        if(folder==Path.GetPathRoot(folder)){status.Text="Choose a specific folder, not a drive.";return;}
+        var name=PromptText("Group name",Path.GetFileName(folder));
+        if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
+        state.ActivityFolders.RemoveAll(x=>x.Path.Equals(folder,StringComparison.OrdinalIgnoreCase));
+        state.ActivityFolders.Add(new(name,folder));Save();RefreshBudget();
+    }
+    private void ManageFolders()
+    {
+        if(!Authorized())return;
+        var w=new Window{Title="Custom game build folders — select to remove",Owner=this,Width=650,Height=350,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var panel=new DockPanel{Margin=new Thickness(12)};
+        var list=new ListBox{ItemsSource=state.ActivityFolders.Select(x=>x.Name+" | "+x.Path).ToArray()};
+        var button=new Button{Content="Remove selected",Margin=new Thickness(0,8,0,0)};
+        DockPanel.SetDock(button,Dock.Bottom);panel.Children.Add(button);panel.Children.Add(list);w.Content=panel;
+        button.Click+=(_,_)=>{if(list.SelectedIndex>=0)w.DialogResult=true;};
+        if(w.ShowDialog()==true&&Authorized()){state.ActivityFolders.RemoveAt(list.SelectedIndex);Save();}
+    }
     private static DateOnly Today()=>DateOnly.FromDateTime(DateTime.Now);
     private void Start(GameRule? g)
     {
-        if(saveFailed||string.IsNullOrEmpty(state.Hash)||state.Active!=null)return;
+        if(saveFailed||string.IsNullOrEmpty(state.Hash)||state.Active!=null||!state.EnforceLimits)return;
         if(g==null&&(state.Mode!="Manual timer"||state.Action!="Warn only")){status.Text="Choose an approved game.";return;}
-        if(g!=null&&!state.Games.Contains(g))return;
+        if(g!=null&&!state.Games.Contains(g)&&!(g==ActivityTracker.VideoRule&&state.YouTubeBudget))return;
         double seconds=Math.Min(state.SessionMinutes*60,state.Left(Today()));
         if(seconds<=0){status.Text="Daily or weekly budget exhausted.";return;}
         state.Active=new(){Started=DateTimeOffset.Now,Game=g,BudgetSeconds=seconds,Mode=state.Mode,Action=state.Action};
@@ -221,21 +253,32 @@ internal sealed class Dashboard : Window
     private GameRule? MatchForeground(IntPtr hwnd,TimeSpan now)
     {
         Native.GetWindowThreadProcessId(hwnd,out uint pid);
-        if(pid==0)return null;
+        if(pid==0){activityPath=null;activityAppId=null;cachedPid=0;return null;}
         if(cachedPid==(int)pid&&now<cacheUntil)return cachedRule;
-        cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;
-        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));}
-        catch(ArgumentException){}
+        cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;activityPath=null;activityAppId=null;
+        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));activityAppId=GameDiscovery.AppId(p.Id);activityPath=p.MainModule?.FileName;}
+        catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){}
         return cachedRule;
     }
     private void Tick()
     {
         var now=Native.Now();var wall=DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
         if(parentUnlocked&&(!Authorized()||locked))LockParent();
-        if(state.AutoUpdate&&!locked&&state.Active==null&&!checkingUpdate&&now>=nextUpdateCheck)CheckUpdates(false);
-        if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;return;}
-        if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;overlay.Hide();return;}
+        
+        if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;previousActivity=null;return;}
+        if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;previousActivity=null;overlay.Hide();return;}
         var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
+        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders,state.TrackYouTube||state.YouTubeBudget);
+        if(state.TrackActivity&&activity!=null&&activity==previousActivity&&delta<=2)
+        {
+            state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
+        }
+        previousActivity=activity;
+        activityNow.Text=activity==null?"No entertainment in foreground":activity.Category+" · "+activity.Name;
+        if(activityDirty&&now-lastSaved>=TimeSpan.FromSeconds(10)){if(Save())activityDirty=false;RefreshBudget();}
+        if(state.AutoUpdate&&activity==null&&state.Active==null&&!checkingUpdate&&now>=nextUpdateCheck)CheckUpdates(false);
+        if(!state.EnforceLimits){overlay.Hide();wasCharging=false;overtimeActive=false;return;}
+        if(fg==null&&state.YouTubeBudget&&activity?.Category=="Video")fg=ActivityTracker.VideoRule;
         if(fg!=previousForeground){suppressedUntilLeave=false;blockedGame=null;blockedWindow=IntPtr.Zero;overtimeActive=false;previousForeground=fg;}
         var day=Today();
         if(state.Active==null)
@@ -249,7 +292,7 @@ internal sealed class Dashboard : Window
                 {
                     blockedGame=fg;blockedDay=day;blockedWindow=hwnd;
                     Notify("Gaming time used up.");
-                    if(state.Action!="Warn only")status.Text=GameDiscovery.Act(fg,state.Action);
+                    if(state.Action!="Warn only"&&fg!=ActivityTracker.VideoRule)status.Text=GameDiscovery.Act(fg,state.Action);
                 }
                 if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
                 overlay.Render(Native.ScreenFor(hwnd),"Gaming time used up",true,true,false,now);return;
@@ -291,7 +334,7 @@ internal sealed class Dashboard : Window
         {
             var g=fg??a.Game;var policy=a.Action;Finish("Expired: "+policy);
             Notify("Time is up. Thanks for playing.");
-            if(g!=null&&policy!="Warn only")status.Text=GameDiscovery.Act(g,policy);
+            if(g!=null&&g!=ActivityTracker.VideoRule&&policy!="Warn only")status.Text=GameDiscovery.Act(g,policy);
             endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;blockedWindow=hwnd;return;
         }
         string warning=before>10&&left<=10?"Time is almost up":before>60&&left<=60?"Save your progress":before>300&&left<=300?"Finish your match":before>600&&left<=600?"Plan your last match":before>a.BudgetSeconds/2&&left<=a.BudgetSeconds/2?"Half of your session remains":"";
@@ -339,7 +382,7 @@ internal sealed class Dashboard : Window
         {
             var update=await Updater.DownloadAsync();
             if(update==null){if(manual)status.Text="No newer release.";return;}
-            if(state.Active==null&&!locked&&(manual?Authorized():state.AutoUpdate)&&Save())
+            if(state.Active==null&&previousActivity==null&&!locked&&(manual?Authorized():state.AutoUpdate)&&Save())
             {
                 Updater.Apply(update.Value.Path,update.Value.Hash);
                 allowExit=true;Close();
@@ -355,6 +398,15 @@ internal sealed class Dashboard : Window
         var a=state.Active;countdown.Text=a==null?"—":Format(Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(Today())));history.ItemsSource=state.History.OrderByDescending(x=>x.Started).Take(100).ToArray();RefreshBudget();
     }
     private void RefreshBudget()
+    {
+        var today=Today();var week=AppState.Monday(today);
+        var dayStats=state.ActivityBetween(today,today);
+        var weekStats=state.ActivityBetween(week,today);
+        activityStats.Text="Today: "+Format(dayStats.Values.Sum())+"  |  This week: "+Format(weekStats.Values.Sum())+"\n"+
+            string.Join("\n",weekStats.OrderByDescending(x=>x.Value).Select(x=>x.Key+"  ·  "+Format(x.Value)));
+        RefreshBudgetCore();
+    }
+    private void RefreshBudgetCore()
     {
         var day=Today();double used=state.Used(day),week=state.WeekUsed(day);
         totals.Text=$"Today  {Format(used)} / {state.DailyMinutes} min   •   Week  {Format(week)} / {state.WeeklyMinutes} min   •   Available  {Format(state.Left(day))}   •   Overtime today  {Format(state.OvertimeDays.GetValueOrDefault(AppState.Key(day)))}";

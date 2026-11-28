@@ -162,7 +162,7 @@ internal static class GameDiscovery
         }
         AddSteamCandidates(list);
         AddShellApps(list);
-        return list.DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToList();
+        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToList();
     }
     private static void AddShellApps(List<GameRule> list)
     {
