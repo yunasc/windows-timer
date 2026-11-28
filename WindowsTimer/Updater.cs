@@ -32,9 +32,13 @@ internal static class Updater
 #endif
     private static bool IsInstallName(string path)=>Path.GetFileName(path).Equals("WindowsTimer.exe",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(path).Equals("WindowsTimer-lite.exe",StringComparison.OrdinalIgnoreCase);
     internal static Version CurrentVersion=>typeof(Updater).Assembly.GetName().Version??new Version(0,0,0,0);
+    // An empty Assembly.Location is exactly how a single-file app is told apart from a dotnet-run build;
+    // IL3000 warns about that very behaviour, so the check is kept and the warning is suppressed here only.
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile","IL3000:Avoid accessing Assembly file path when publishing as a single file",Justification="An empty location is the single-file signal this check relies on.")]
+    private static bool IsSingleFile()=>string.IsNullOrEmpty(typeof(Updater).Assembly.Location);
     internal static async Task<(string Path,string Hash)?> DownloadAsync()
     {
-        if(!string.IsNullOrEmpty(typeof(Updater).Assembly.Location))throw new InvalidOperationException("Updates require the published single-file WindowsTimer.exe.");
+        if(!IsSingleFile())throw new InvalidOperationException("Updates require the published single-file WindowsTimer.exe.");
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=true}){Timeout=TimeSpan.FromMinutes(5)};
         http.DefaultRequestHeaders.UserAgent.ParseAdd("WindowsTimer/"+CurrentVersion);
         using var meta=await http.GetAsync(Api+"/releases/latest");

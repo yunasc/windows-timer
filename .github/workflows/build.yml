@@ -6,8 +6,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project TimerCore.Tests -c Release
@@ -41,20 +41,20 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Lite smoke test timed out" }
           if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Lite smoke test failed ($($p.ExitCode))" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-timer-lite
           path: artifacts/windows-lite/WindowsTimer-lite.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-timer-sizes
           path: artifacts/sizes.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-timer-ui-preview
           path: ui-preview/*.png
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-timer-x64
           path: artifacts/windows-x64
