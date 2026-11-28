@@ -11,7 +11,19 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project TimerCore.Tests -c Release
-      - run: dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/windows-x64
+      - name: Publish compressed standalone and lightweight editions
+        shell: pwsh
+        run: |
+          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o artifacts/windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:LiteBuild=true -o artifacts/windows-lite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Rename-Item artifacts/windows-lite/WindowsTimer.exe WindowsTimer-lite.exe
+          $standalone = (Get-Item artifacts/windows-x64/WindowsTimer.exe).Length
+          $lite = (Get-Item artifacts/windows-lite/WindowsTimer-lite.exe).Length
+          Write-Host "Standalone: $standalone bytes; Lite: $lite bytes"
+          if ($standalone -gt 120000000 -or $lite -gt 2000000) { throw "Executable size regression" }
+          "Standalone: $standalone bytes`nLite: $lite bytes" | Set-Content artifacts/sizes.txt
       - name: Run published Windows smoke test
         shell: pwsh
         run: |
@@ -20,6 +32,23 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Smoke test timed out" }
           if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Smoke test failed ($($p.ExitCode))" }
+      - name: Run lightweight Windows smoke test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/lite-smoke | Out-Null
+          $log = Join-Path $PWD "artifacts/lite-smoke/smoke-test.log"
+          $p = Start-Process -FilePath (Join-Path $PWD "artifacts/windows-lite/WindowsTimer-lite.exe") -ArgumentList @('--smoke-test', ('"' + $log + '"')) -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Lite smoke test timed out" }
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Lite smoke test failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-timer-lite
+          path: artifacts/windows-lite/WindowsTimer-lite.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-timer-sizes
+          path: artifacts/sizes.txt
       - uses: actions/upload-artifact@v4
         with:
           name: windows-timer-ui-preview

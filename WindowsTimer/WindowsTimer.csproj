@@ -9,6 +9,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.0.0</Version>
     <AssemblyName>WindowsTimer</AssemblyName>
+    <DebugType>embedded</DebugType>
+    <EnableCompressionInSingleFile Condition="'$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LiteBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);LITE_BUILD</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../TimerCore/TimerCore.csproj" />
