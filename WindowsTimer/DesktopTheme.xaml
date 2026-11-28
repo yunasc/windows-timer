@@ -52,7 +52,7 @@
     <Setter Property="Padding" Value="8,6"/><Setter Property="MinHeight" Value="40"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
   </Style>
   <Style TargetType="{x:Type ComboBox}">
-    <Setter Property="MinHeight" Value="36"/><Setter Property="Padding" Value="9,6"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="MinHeight" Value="36"/><Setter Property="Padding" Value="9,6"/><Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource ControlBorder}"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/>
   </Style>
   <Style TargetType="{x:Type CheckBox}">
     <Setter Property="Margin" Value="0,6,0,6"/><Setter Property="Foreground" Value="{StaticResource ControlInk}"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="8,0,0,0"/>

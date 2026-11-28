@@ -115,7 +115,7 @@ internal sealed partial class Dashboard
     }
     private void BuildView()
     {
-        Title="Windows Timer";Width=900;Height=680;MinWidth=760;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        Title="Windows Timer";Width=900;Height=720;MinWidth=760;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=Canvas;Foreground=Ink;FontFamily=new FontFamily("Segoe UI");FontSize=14;UseLayoutRounding=true;
         Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/WindowsTimer;component/DesktopTheme.xaml",UriKind.Relative)});
         var shell=new Grid();Content=shell;
@@ -189,7 +189,7 @@ internal sealed partial class Dashboard
     {
         bool open=Authorized();
         auth.Text=open?"Unlocked. Locks again by itself after 5 minutes.":"Locked. Games and Settings need the parent PIN.";
-        parentButton.Content=open?"Lock now":"Unlock";parentButton.SetResourceReference(StyleProperty,open?(object)typeof(Button):"PrimaryButton");
+        parentButton.Content=open?"Lock now":"Unlock";
         parentPanel.Visibility=open?Visibility.Visible:Visibility.Collapsed;gamesPanel.Visibility=open?Visibility.Visible:Visibility.Collapsed;
         gamesGate.Visibility=open?Visibility.Collapsed:Visibility.Visible;settingsGate.Visibility=open?Visibility.Collapsed:Visibility.Visible;
     }
@@ -219,7 +219,7 @@ internal sealed partial class Dashboard
     private UIElement BuildActivityPage()
     {
         ValueStyle(activityDay,24);ValueStyle(activityWeek,24);
-        activityNow.TextWrapping=TextWrapping.Wrap;activityNow.Margin=new Thickness(0,14,0,0);activityNow.FontSize=13;
+        activityNow.Text="Right now: no game or video on screen.";activityNow.TextWrapping=TextWrapping.Wrap;activityNow.Margin=new Thickness(0,14,0,0);activityNow.FontSize=13;
         for(int i=0;i<7;i++)
         {
             var day=Label("",13);day.VerticalAlignment=VerticalAlignment.Center;var bar=new ProgressBar{Height=8,VerticalAlignment=VerticalAlignment.Center};var value=Label("",13,Muted);value.TextAlignment=TextAlignment.Right;value.VerticalAlignment=VerticalAlignment.Center;
