@@ -98,7 +98,7 @@ internal sealed class Dashboard : Window
         parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
         parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
         parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
-        parentPanel.Children.Add(Row(Button("Configure GitHub update token",ConfigureToken),Button("Check for updates",()=>CheckUpdates(true)),new TextBlock{Text="Version "+Updater.CurrentVersion.ToString(3)}));;
+        parentPanel.Children.Add(Row(Button("Check for updates",()=>CheckUpdates(true)),new TextBlock{Text="Version "+Updater.CurrentVersion.ToString(3)}));
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Open timer",null,(_,_)=>Dispatcher.Invoke(ShowDashboard));
         menu.Items.Add("Exit (parent)",null,(_,_)=>Dispatcher.Invoke(Exit));
@@ -375,18 +375,6 @@ internal sealed class Dashboard : Window
     private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
     private void TogglePause(){if(!Authorized()||state.Active is not {} a)return;a.Paused=!a.Paused;wasCharging=false;lastTick=Native.Now();Save();}
     private void GameAction(string what){if(!Authorized())return;var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;if(Authorized())status.Text=GameDiscovery.Act(g,what);}
-    private void ConfigureToken()
-    {
-        if(!Authorized())return;
-        var w=new Window{Title="GitHub fine-grained read-only token",Owner=this,Width=480,Height=180,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        var panel=new StackPanel{Margin=new Thickness(16)};
-        panel.Children.Add(new TextBlock{Text="Contents: Read for windows-timer only. Empty clears token.",TextWrapping=TextWrapping.Wrap});
-        var input=new PasswordBox{Margin=new Thickness(0,8,0,8)};panel.Children.Add(input);
-        var button=new Button{Content="Save",IsDefault=true};panel.Children.Add(button);button.Click+=(_,_)=>w.DialogResult=true;w.Content=panel;
-        if(w.ShowDialog()!=true||!Authorized())return;
-        try{Updater.SaveToken(input.Password);nextUpdateCheck=TimeSpan.Zero;status.Text="Update credentials saved.";}
-        catch(Exception ex){status.Text="Unable to save credential: "+ex.Message;}
-    }
     private async void CheckUpdates(bool manual)
     {
         if(checkingUpdate||(manual&&!Authorized())||state.Active!=null||locked||string.IsNullOrEmpty(state.Hash))return;
