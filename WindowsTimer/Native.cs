@@ -16,6 +16,13 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("kernel32.dll")] private static extern bool QueryUnbiasedInterruptTime(out ulong ticks);
 
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int max);
+    internal static string Title(IntPtr hwnd)
+    {
+        var title=new System.Text.StringBuilder(512);
+        GetWindowText(hwnd,title,title.Capacity);
+        return title.ToString();
+    }
     internal static TimeSpan Now()
     {
         if (!QueryUnbiasedInterruptTime(out var ticks))

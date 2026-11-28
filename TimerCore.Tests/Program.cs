@@ -15,7 +15,7 @@ Check(c.Remaining == TimeSpan.FromMinutes(5), "extension");
 var late = new SessionClock(TimeSpan.FromMinutes(60));
 Check(late.Advance(TimeSpan.FromMinutes(59.9), true) == Warning.TenSeconds, "highest urgency after delayed update");
 
-// Actual persistence/budget model is linked into this dependency-free test executable.
+// Actual production persistence/budget model lives in TimerCore.
 var state = new WindowsTimer.AppState { DailyMinutes=90, WeeklyMinutes=480 };
 var monday = new DateOnly(2026,11,23);
 Check(WindowsTimer.AppState.Monday(monday.AddDays(6))==monday, "Monday week boundary");
@@ -101,3 +101,20 @@ try
     try{store.Load();throw new Exception("corrupt state must fail closed");}catch(System.IO.InvalidDataException){Check(true,"both invalid fail closed without PIN reset");}
 }
 finally{if(System.IO.Directory.Exists(stateDir))System.IO.Directory.Delete(stateDir,true);}
+
+Check(SessionRules.Crossed(1801,1800,3600)==Warning.Half,"production half warning");
+Check(SessionRules.Crossed(601,600,3600)==Warning.TenMinutes,"production ten minute warning");
+Check(SessionRules.Crossed(599,598,3600)==Warning.None,"production warning does not repeat");
+var pinDir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WindowsTimer-auth-backup-"+Guid.NewGuid());
+try
+{
+    var file=System.IO.Path.Combine(pinDir,"state.json");var pinStore=new WindowsTimer.StateStore(file);
+    var pinState=new WindowsTimer.AppState();pinStore.Save(pinState);
+    pinState.SetPin("123456");pinStore.Save(pinState,true);
+    System.IO.File.WriteAllText(file,"{}");
+    Check(pinStore.Load().Hash==pinState.Hash,"enrollment backup cannot restore blank PIN");
+    pinState.SetPin("654321");pinStore.Save(pinState,true);
+    System.IO.File.Delete(file);
+    Check(pinStore.Load().Hash==pinState.Hash,"PIN change refreshes backup credentials");
+}
+finally{if(System.IO.Directory.Exists(pinDir))System.IO.Directory.Delete(pinDir,true);}

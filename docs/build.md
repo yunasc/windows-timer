@@ -1,5 +1,7 @@
 # Build, test and release
 
+On Windows, run `dotnet build` at repository root to build the solution.
+
 [Back to README](../README.md)
 
 ## Requirements
@@ -51,7 +53,7 @@ The smoke test uses isolated temporary state, native WPF windows, synthetic game
 
 [Build workflow](../.github/workflows/build.yml) runs tests, publishes the executable and runs Windows smoke tests on pushes and pull requests.
 
-[Release workflow](../.github/workflows/release.yml) runs on main pushes that change application/core/test/release workflow files and manual dispatches. Documentation-only pushes do not publish an update. It calculates the next patch version from existing semantic Git tags, embeds it into the executable, runs tests and native smoke tests, then publishes the executable and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/yunasc/windows-timer/releases). Re-running a tagged commit reuses the version. No extra release repository or personal access token is required.
+[Release workflow](../.github/workflows/release.yml) runs on main pushes that change application/core/release workflow files and manual dispatches. Documentation-only pushes do not publish an update. It calculates the next patch version from existing semantic Git tags, embeds it into the executable, runs tests and native smoke tests, then publishes the executable and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/yunasc/windows-timer/releases). Re-running a tagged commit reuses the version. No extra release repository or personal access token is required.
 
 The updater checks public Releases, verifies the asset SHA-256 digest, and preserves a backup. Authenticode signing is not configured. Full installed-binary replacement/restart and representative real-game validation remain manual checks.
 

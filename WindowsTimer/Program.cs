@@ -81,6 +81,8 @@ internal sealed class Dashboard : Window
     private IntPtr blockedWindow;
     private TimeSpan lastBudgetRefresh;
     private bool overtimeActive;
+    private bool authBusy;
+    private int authEpoch;
     private bool checkingUpdate;
     private TimeSpan nextUpdateCheck;
     private bool suppressedUntilLeave;
@@ -151,27 +153,46 @@ internal sealed class Dashboard : Window
         foreach(var e in elements){if(e is FrameworkElement f){f.Margin=new Thickness(0,0,8,5);f.VerticalAlignment=VerticalAlignment.Center;}p.Children.Add(e);}return p;
     }
     private void ShowDashboard(){Show();WindowState=WindowState.Normal;Activate();}
-    private bool Save()
+    private bool Save(bool refreshBackup=false)
     {
-        try {store.Save(state);saveFailed=false;lastSaved=Native.Now();return true;}
+        try {store.Save(state,refreshBackup);saveFailed=false;lastSaved=Native.Now();return true;}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){saveFailed=true;status.Text="Storage failure: "+e.Message+". Session cannot safely continue.";overlay.Hide();return false;}
     }
     private bool Authorized()=>parentUnlocked && Native.Now()<authUntil;
-    private void LockParent(){parentUnlocked=false;parentPanel.Visibility=Visibility.Collapsed;auth.Text="Locked";SyncSettings();}
-    private void Unlock()
+    private void LockParent(){authEpoch++;parentUnlocked=false;parentPanel.Visibility=Visibility.Collapsed;auth.Text="Locked";SyncSettings();}
+    private async void Unlock()=>await UnlockAsync();
+    private async Task<bool> UnlockAsync()
     {
-        if(Authorized())return;
-        if(DateTimeOffset.UtcNow<state.RetryAfter){status.Text="Too many attempts. Try again after "+state.RetryAfter.ToLocalTime().ToString("T");return;}
-        bool setup=string.IsNullOrEmpty(state.Hash);
-        var pin=PromptPin(setup?"Create parent PIN":"Enter parent PIN");if(pin==null)return;
-        if(setup)
+        if(Authorized())return true;
+        if(authBusy||locked)return false;
+        if(DateTimeOffset.UtcNow<state.RetryAfter){status.Text="Too many attempts. Try again after "+state.RetryAfter.ToLocalTime().ToString("T");return false;}
+        authBusy=true;int epoch=authEpoch;
+        try
         {
-            if(pin!=PromptPin("Repeat parent PIN")){status.Text="PINs do not match.";return;}
-            try{state.SetPin(pin);}catch(ArgumentException e){status.Text=e.Message;return;}
-            if(!Save())return;
+            bool setup=string.IsNullOrEmpty(state.Hash);
+            var pin=PromptPin(setup?"Create parent PIN":"Enter parent PIN");if(pin==null)return false;
+            if(setup)
+            {
+                if(pin!=PromptPin("Repeat parent PIN")){status.Text="PINs do not match.";return false;}
+                var candidate=new AppState();
+                await Task.Run(()=>candidate.SetPin(pin));
+                if(locked||epoch!=authEpoch)return false;
+                state.Hash=candidate.Hash;state.Salt=candidate.Salt;state.RecordPinAttempt(true,DateTimeOffset.UtcNow);
+                if(!Save(true))return false;
+            }
+            else
+            {
+                string salt=state.Salt,hash=state.Hash;
+                bool ok=await Task.Run(()=>AppState.CheckPin(pin,salt,hash));
+                if(state.Hash!=hash||state.Salt!=salt)return false;
+                state.RecordPinAttempt(ok,DateTimeOffset.UtcNow);
+                if(!Save(true)||!ok){status.Text="Incorrect PIN or storage failure.";return false;}
+                if(locked||epoch!=authEpoch)return false;
+            }
+            parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);parentPanel.Visibility=Visibility.Visible;auth.Text="Parent unlocked (5 min)";SyncSettings();return true;
         }
-        else {bool ok=state.Verify(pin,DateTimeOffset.UtcNow);if(!Save()||!ok){status.Text="Incorrect PIN or storage failure.";return;}}
-        parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);parentPanel.Visibility=Visibility.Visible;auth.Text="Parent unlocked (5 min)";SyncSettings();
+        catch(ArgumentException e){status.Text=e.Message;return false;}
+        finally{authBusy=false;}
     }
     private string? PromptPin(string title)
     {
@@ -187,7 +208,20 @@ internal sealed class Dashboard : Window
         var b=new Button{Content="Continue",IsDefault=true,Margin=new Thickness(0,10,0,0)};b.Click+=(_,_)=>w.DialogResult=true;p.Children.Add(b);w.Content=p;
         return w.ShowDialog()==true?box.Text.Trim():null;
     }
-    private void ChangePin(){if(!Authorized())return;var pin=PromptPin("New parent PIN");if(pin==null||pin!=PromptPin("Repeat new PIN")||!Authorized())return;try{state.SetPin(pin);Save();LockParent();}catch(ArgumentException e){status.Text=e.Message;}}
+    private async void ChangePin()
+    {
+        if(!Authorized()||authBusy)return;
+        authBusy=true;int epoch=authEpoch;
+        try
+        {
+            var pin=PromptPin("New parent PIN");if(pin==null||pin!=PromptPin("Repeat new PIN")||!Authorized())return;
+            var candidate=new AppState();await Task.Run(()=>candidate.SetPin(pin));
+            if(!Authorized()||locked||epoch!=authEpoch)return;
+            state.Hash=candidate.Hash;state.Salt=candidate.Salt;state.RecordPinAttempt(true,DateTimeOffset.UtcNow);Save(true);LockParent();
+        }
+        catch(ArgumentException e){status.Text=e.Message;}
+        finally{authBusy=false;}
+    }
     private void SyncSettings()
     {
         daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
@@ -320,7 +354,7 @@ internal sealed class Dashboard : Window
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;previousActivity=null;overlay.Hide();return;}
         if(!smokeMode&&!scanningSteam&&now>=nextSteamScan)ScanSteam();
         var hwnd=sampleWindow??Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
-        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders.Concat(steamFolders),state.TrackYouTube||state.YouTubeBudget,minecraftJava);
+        var activity=ActivityTracker.Classify(activityPath??"",Native.Title(hwnd),activityAppId,fg,state.ActivityFolders.Concat(steamFolders),state.TrackYouTube||state.YouTubeBudget,minecraftJava);
         if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&SessionRules.ChargeSample(activity==previousActivity,true,delta,false))
         {
             state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
@@ -480,7 +514,7 @@ internal sealed class Dashboard : Window
         catch(Exception ex){if(manual)status.Text="Update unavailable: "+ex.Message;}
         finally{checkingUpdate=false;}
     }
-    private void Exit(){if(!Authorized()){ShowDashboard();Unlock();}if(!Authorized())return;if(!Save())return;allowExit=true;Close();}
+    private async void Exit(){if(!Authorized()){ShowDashboard();if(!await UnlockAsync())return;}if(!Authorized())return;if(!Save())return;allowExit=true;Close();}
     private void Refresh()
     {
         var a=state.Active;countdown.Text=a==null?"—":Format(Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(Today())));history.ItemsSource=state.History.OrderByDescending(x=>x.Started).Take(100).ToArray();RefreshBudget();

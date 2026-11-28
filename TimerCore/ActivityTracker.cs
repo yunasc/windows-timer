@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
-using System.Text;
 
 namespace WindowsTimer;
 
@@ -11,13 +9,6 @@ internal sealed record Activity(string Category,string Name);
 internal static class ActivityTracker
 {
     internal static readonly GameRule VideoRule=new("YouTube","",null,null);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd,StringBuilder text,int max);
-    internal static string Title(IntPtr hwnd)
-    {
-        var title=new StringBuilder(512);
-        GetWindowText(hwnd,title,title.Capacity);
-        return title.ToString();
-    }
     internal static Activity? Classify(string path,string title,string? appId,GameRule? approved,IEnumerable<ActivityFolder> folders,bool youtube,bool minecraftJava=false)
     {
         string exe=Path.GetFileName(path);

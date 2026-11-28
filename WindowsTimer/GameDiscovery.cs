@@ -264,6 +264,7 @@ internal static class GameDiscovery
     // Automatic policy requests are scoped to the sampled foreground window.
     internal static string ActForeground(GameRule rule,string action,IntPtr hwnd)
     {
+        if(hwnd==IntPtr.Zero||Native.GetForegroundWindow()!=hwnd)return "Action failed: foreground changed.";
         Native.GetWindowThreadProcessId(hwnd,out uint pid);
         if(pid==0)return "No foreground process.";
         try{using var p=Process.GetProcessById((int)pid);return ActOne(rule,action,p,hwnd)?"Action requested.":"Action failed or identity unavailable.";}

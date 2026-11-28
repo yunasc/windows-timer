@@ -91,11 +91,15 @@ internal sealed class AppState
     public bool Verify(string pin, DateTimeOffset now)
     {
         if (now < RetryAfter) return false;
-        bool ok = pin.Length <= 12 && CryptographicOperations.FixedTimeEquals(
-            Derive(pin, Convert.FromBase64String(Salt)), Convert.FromBase64String(Hash));
+        bool ok=CheckPin(pin,Salt,Hash);
+        RecordPinAttempt(ok,now);
+        return ok;
+    }
+    internal static bool CheckPin(string pin,string salt,string hash)=>pin.Length<=12&&CryptographicOperations.FixedTimeEquals(Derive(pin,Convert.FromBase64String(salt)),Convert.FromBase64String(hash));
+    internal void RecordPinAttempt(bool ok,DateTimeOffset now)
+    {
         if (ok) { FailedAttempts = 0; RetryAfter = default; }
         else { FailedAttempts++; RetryAfter = now.AddSeconds(Math.Min(300, 2 * Math.Pow(2, Math.Min(FailedAttempts - 1, 8)))); }
-        return ok;
     }
     public static DateOnly Monday(DateOnly day) => day.AddDays(-((int)day.DayOfWeek + 6) % 7);
     public static string Key(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -125,7 +129,7 @@ internal sealed class StateStore
     {
         if(!File.Exists(path)&&!File.Exists(path+".bak"))return new();
         try{return Read(path);}
-        catch(Exception primary) when(primary is IOException or UnauthorizedAccessException or JsonException or FormatException)
+        catch(Exception primary) when(primary is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
         {
             try
             {
@@ -135,7 +139,7 @@ internal sealed class StateStore
                 File.Move(path+".recover",path,true);
                 return recovered;
             }
-            catch(Exception backup) when(backup is IOException or UnauthorizedAccessException or JsonException or FormatException)
+            catch(Exception backup) when(backup is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
             {throw new InvalidDataException("Neither state.json nor its backup is readable. Restore a valid backup; PIN will not be reset.",new AggregateException(primary,backup));}
         }
     }
@@ -152,13 +156,14 @@ internal sealed class StateStore
             throw new InvalidDataException("Invalid PIN data.");
         return state;
     }
-    public void Save(AppState state)
+    public void Save(AppState state,bool refreshBackup=false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string tmp = path + ".tmp";
         WriteTemp(state,tmp);
         if(File.Exists(path))File.Replace(tmp,path,path+".bak",true);
-        else{File.Move(tmp,path);WriteTemp(state,path+".bak.tmp");File.Move(path+".bak.tmp",path+".bak",true);}
+        else{File.Move(tmp,path);refreshBackup=true;}
+        if(refreshBackup||!File.Exists(path+".bak")){WriteTemp(state,path+".bak.tmp");File.Move(path+".bak.tmp",path+".bak",true);}
     }
     private static void WriteTemp(AppState state,string tmp)
     {
