@@ -148,9 +148,20 @@ internal static class GameDiscovery
         }
         return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToList();
     }
-    internal static List<GameRule> Installed()
+    // Everything the "Find games" list offers, grouped: what is open now first, then games, then other programs.
+    internal static GameCandidate[] Candidates()
     {
-        var list = new List<GameRule>();
+        var found=new List<GameCandidate>();
+        foreach(var r in Running())
+            found.Add(new(r,GamePicker.OpenNow,r==MinecraftRule?"Minecraft is running now":r.AppId!=null?"Windows app":Path.GetFileName(r.Path)));
+        found.Add(new(MinecraftRule,GamePicker.Games,"Works with TLauncher, the official launcher and any other, with or without mods"));
+        found.AddRange(Installed());
+        return GamePicker.Arrange(found);
+    }
+    private static string Group(string name)=>GamePicker.LooksLikeGame(name)?GamePicker.Games:GamePicker.Other;
+    internal static List<GameCandidate> Installed()
+    {
+        var list = new List<GameCandidate>();
         object? shell = null;
         try
         {
@@ -165,7 +176,11 @@ internal static class GameDiscovery
                     {
                         shortcut = ((dynamic)shell!).CreateShortcut(file);
                         string path = ((dynamic)shortcut).TargetPath;
-                        if (File.Exists(path) && path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) list.Add(new(Path.GetFileNameWithoutExtension(file),path));
+                        if (File.Exists(path) && path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) && !GamePicker.IsNoise(path))
+                        {
+                            var name=Path.GetFileNameWithoutExtension(file);
+                            list.Add(new(new(name,path),Group(name),"Start menu · "+Path.GetFileName(path)));
+                        }
                     }
                     catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) {}
                     finally { Release(shortcut); }
@@ -188,7 +203,7 @@ internal static class GameDiscovery
                     var dir = entry?.GetValue("InstallLocation") as string;
                     if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
                     var display = entry?.GetValue("DisplayName") as string ?? name;
-                    try { foreach (var exe in Directory.EnumerateFiles(dir,"*.exe").Take(20)) list.Add(new(display+" — "+Path.GetFileName(exe),exe)); }
+                    try { foreach (var exe in Directory.EnumerateFiles(dir,"*.exe").Where(x=>!GamePicker.IsNoise(x)).Take(20)) list.Add(new(new(display,exe),Group(display),"Installed · "+Path.GetFileName(exe))); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {}
                 }
             }
@@ -196,9 +211,9 @@ internal static class GameDiscovery
         }
         AddSteamCandidates(list);
         AddShellApps(list);
-        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToList();
+        return list;
     }
-    private static void AddShellApps(List<GameRule> list)
+    private static void AddShellApps(List<GameCandidate> list)
     {
         object? shell=null,folder=null,items=null;
         try
@@ -213,7 +228,7 @@ internal static class GameDiscovery
                 {
                     string? id=item.ExtendedProperty("System.AppUserModel.ID") as string;
                     string? name=item.Name as string;
-                    if(!string.IsNullOrWhiteSpace(id)&&id.Contains('!')&&!string.IsNullOrWhiteSpace(name))list.Add(new(name,"",null,id));
+                    if(!string.IsNullOrWhiteSpace(id)&&id.Contains('!')&&!string.IsNullOrWhiteSpace(name))list.Add(new(new(name,"",null,id),Group(name),"Windows app"));
                 }
                 finally{Release(item);}
             }
@@ -227,11 +242,11 @@ internal static class GameDiscovery
         VisitSteamInstalls((name,root)=>folders.Add(new(name,root)));
         return folders;
     }
-    private static void AddSteamCandidates(List<GameRule> list)
+    private static void AddSteamCandidates(List<GameCandidate> list)
     {
         VisitSteamInstalls((name,root)=>{
-            foreach(var exe in Directory.EnumerateFiles(root,"*.exe",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Take(100))
-                list.Add(new(name+" — "+Path.GetFileName(exe),exe));
+            foreach(var exe in Directory.EnumerateFiles(root,"*.exe",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Where(x=>!GamePicker.IsNoise(x)).Take(100))
+                list.Add(new(new(name,exe),GamePicker.Games,"Steam · "+Path.GetRelativePath(root,exe)));
         });
     }
     private static void VisitSteamInstalls(Action<string,string> visit)

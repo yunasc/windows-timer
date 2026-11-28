@@ -248,38 +248,30 @@ internal sealed partial class Dashboard : Window
     private async void Discover()
     {
         if(!Authorized())return;
-        status.Text="Scanning installed shortcuts, registry and running windows...";
-        GameRule[] candidates;
-        // Minecraft Java is always offered: TLauncher and other launchers start it through plain java.exe.
-        try{candidates=await Task.Run(()=>new[]{GameDiscovery.MinecraftRule}.Concat(GameDiscovery.Running().Concat(GameDiscovery.Installed()).OrderBy(x=>x.Name)).DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).ToArray());}
-        catch(Exception ex){status.Text="Discovery failed: "+ex.Message;return;}
+        var before=status.Text;status.Text="Looking for games on this PC…";
+        GameCandidate[] candidates;
+        try{candidates=await Task.Run(GameDiscovery.Candidates);}
+        catch(Exception ex){status.Text="Couldn't look for games: "+ex.Message;return;}
         if(!Authorized())return;
-        var w=Dialog("Find installed and running games",760,550,true);
-        var panel=new DockPanel{Margin=new Thickness(20)};
-        var header=new StackPanel{Margin=new Thickness(0,0,0,12)};
-        header.Children.Add(Note("Pick the game itself, not its launcher. For Minecraft Java from TLauncher or any other launcher, pick Minecraft: Java Edition at the top."));
-        var search=new TextBox{Margin=new Thickness(0,10,0,0)};header.Children.Add(search);
-        DockPanel.SetDock(header,Dock.Top);panel.Children.Add(header);
-        var list=new ListBox{DisplayMemberPath="Name",ItemsSource=candidates};
-        var details=Note("Select an application to see its identity.");
-        var foot=new StackPanel{Margin=new Thickness(0,12,0,0)};foot.Children.Add(details);
-        var choose=Button("Add selected game",()=>{if(list.SelectedItem is GameRule)w.DialogResult=true;},true);choose.IsEnabled=false;
-        var cancel=Button("Cancel",()=>w.DialogResult=false);cancel.IsCancel=true;foot.Children.Add(Row(choose,cancel));
-        DockPanel.SetDock(foot,Dock.Bottom);panel.Children.Add(foot);panel.Children.Add(list);w.Content=panel;
-        list.SelectionChanged+=(_,_)=>{var selected=list.SelectedItem as GameRule;choose.IsEnabled=selected!=null;details.Text=selected==null?"Select an application to see its identity.":Identity(selected);};
-        search.TextChanged+=(_,_)=>{var q=search.Text.Trim();list.ItemsSource=candidates.Where(x=>x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)||(x.AppId??x.Path).Contains(q,StringComparison.OrdinalIgnoreCase)).ToArray();};
-        if(w.ShowDialog()==true&&Authorized()&&list.SelectedItem is GameRule candidate)Approve(candidate);
+        status.Text=before;
+        var w=Dialog("Add a game",760,600,true);
+        var picker=BuildPicker(candidates,()=>w.DialogResult=true,()=>w.DialogResult=false);
+        w.Content=picker.Root;w.Loaded+=(_,_)=>picker.Search.Focus();
+        if(w.ShowDialog()==true&&Authorized()&&picker.Selected is {} chosen)Approve(chosen.Rule,picker.Name.Text.Trim());
     }
     private void Browse(){if(!Authorized())return;var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog(this)==true&&Authorized())Approve(new(GameDiscovery.DisplayName(d.FileName,""),d.FileName));}
     internal static string Identity(GameRule rule)=>MinecraftJava.CoversAnyClient(rule.JavaArgument)
         ?"Minecraft: Java Edition from any launcher (official, TLauncher, Prism, CurseForge and others), with or without mods."
         :(rule.AppId??rule.Path)+(rule.JavaArgument==null?"":"\n"+rule.JavaArgument);
-    private void Approve(GameRule candidate)
+    private bool AlreadyApproved(GameRule candidate)=>state.Games.Any(g=>candidate.JavaArgument==MinecraftJava.AnyClient
+        ?MinecraftJava.CoversAnyClient(g.JavaArgument)
+        :g.Path.Equals(candidate.Path,StringComparison.OrdinalIgnoreCase)&&g.AppId==candidate.AppId&&g.JavaArgument==candidate.JavaArgument);
+    private void Approve(GameRule candidate,string? name=null)
     {
         bool minecraft=candidate.JavaArgument==MinecraftJava.AnyClient;
-        if(state.Games.Any(g=>minecraft?MinecraftJava.CoversAnyClient(g.JavaArgument):g.Path.Equals(candidate.Path,StringComparison.OrdinalIgnoreCase)&&g.AppId==candidate.AppId&&g.JavaArgument==candidate.JavaArgument))
-        {status.Text=candidate.Name+" is already on the list.";return;}
-        var name=PromptText("Display name",candidate.Name);if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
+        if(AlreadyApproved(candidate)){status.Text=candidate.Name+" is already on the list.";return;}
+        if(string.IsNullOrWhiteSpace(name))name=PromptText("Name on the timer",candidate.Name);
+        if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
         string? marker=minecraft?MinecraftJava.AnyClient:null;
         if(!minecraft&&candidate.AppId==null&&GameDiscovery.IsJava(candidate.Path))
         {
@@ -287,7 +279,7 @@ internal sealed partial class Dashboard : Window
             if(string.IsNullOrWhiteSpace(marker)||!Authorized())return;
             if(marker.StartsWith("-")||marker.Length<5||!(marker.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||marker.Contains('.'))){status.Text="Choose a distinctive class name or JAR argument.";return;}
         }
-        state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();
+        state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();status.Text=name+" added. Its play time now counts.";
     }
     private void RemoveGame(){if(!Authorized()||approvedGames.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
     private async void ScanSteam()

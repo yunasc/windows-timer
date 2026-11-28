@@ -132,3 +132,16 @@ Check(!WindowsTimer.MinecraftJava.IsClient(Launch("cpw.mods.bootstraplauncher.Bo
 Check(!WindowsTimer.MinecraftJava.IsClient(Launch("net.minecraft.launchwrapper.Launch","nogui")),"server with nogui is not play");
 Check(!WindowsTimer.MinecraftJava.IsClient(new[]{"-cp","app.jar","com.jetbrains.Main"})&&!WindowsTimer.MinecraftJava.IsClient(null),"unrelated Java is not Minecraft");
 Check(WindowsTimer.MinecraftJava.CoversAnyClient("net.minecraft.client.main.Main")&&WindowsTimer.MinecraftJava.CoversAnyClient(WindowsTimer.MinecraftJava.AnyClient)&&!WindowsTimer.MinecraftJava.CoversAnyClient("TLauncher.jar"),"old Minecraft rules cover every launcher");
+
+// "Add a game" list: helper programs are hidden, groups keep a fixed order, Minecraft leads the games.
+Check(WindowsTimer.GamePicker.IsNoise(@"C:\Games\X\unins000.exe")&&WindowsTimer.GamePicker.IsNoise(@"C:\Games\X\UnityCrashHandler64.exe")&&WindowsTimer.GamePicker.IsNoise(@"C:\Games\X\EasyAntiCheat_Setup.exe")&&WindowsTimer.GamePicker.IsNoise(@"C:\Games\X\vcredist_x64.exe"),"installers and helpers are hidden");
+Check(!WindowsTimer.GamePicker.IsNoise(@"C:\Games\Terraria\Terraria.exe")&&!WindowsTimer.GamePicker.IsNoise(@"C:\Roblox\RobloxPlayerBeta.exe")&&!WindowsTimer.GamePicker.IsNoise(""),"real games stay");
+var anyMinecraft=new WindowsTimer.GameRule("Minecraft: Java Edition","",WindowsTimer.MinecraftJava.AnyClient);
+var arranged=WindowsTimer.GamePicker.Arrange(new WindowsTimer.GameCandidate[]{
+    new(new("Zoo","z.exe"),WindowsTimer.GamePicker.Other,""),
+    new(new("Alpha","a.exe"),WindowsTimer.GamePicker.Games,"Steam"),
+    new(anyMinecraft,WindowsTimer.GamePicker.Games,""),
+    new(new("Roblox","r.exe"),WindowsTimer.GamePicker.OpenNow,""),
+    new(new("Roblox again","R.EXE"),WindowsTimer.GamePicker.Other,"")});
+Check(string.Join(",",arranged.Select(x=>x.Rule.Name))=="Roblox,Minecraft: Java Edition,Alpha,Zoo","groups in order, Minecraft first among games, duplicates dropped");
+Check(WindowsTimer.GamePicker.Search(arranged,"steam").Single().Rule.Name=="Alpha"&&WindowsTimer.GamePicker.Search(arranged,"  ").Length==4,"search by name or hint");
