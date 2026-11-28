@@ -230,14 +230,30 @@ internal sealed partial class Dashboard
         var accept=Button(text,()=>w.DialogResult=true,true);accept.IsDefault=true;var cancel=Button("Cancel",()=>w.DialogResult=false);cancel.IsCancel=true;
         var row=Row(accept,cancel);row.HorizontalAlignment=HorizontalAlignment.Right;return row;
     }
-    private void RunViewSmoke(Action<bool,string> check)
+    private void CapturePreview(string? directory,string name)
+    {
+        if(directory==null)return;
+        UpdateLayout();
+        var visual=(FrameworkElement)Content;
+        var width=(int)Math.Ceiling(visual.ActualWidth);var height=(int)Math.Ceiling(visual.ActualHeight);
+        if(width<=0||height<=0)throw new InvalidOperationException("Empty UI preview.");
+        var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        System.IO.Directory.CreateDirectory(directory);
+        using var output=System.IO.File.Create(System.IO.Path.Combine(directory,name+".png"));encoder.Save(output);
+    }
+    private void RunViewSmoke(Action<bool,string> check,string? previewDirectory)
     {
         check(pages.Count==4&&pages[0].Visibility==Visibility.Visible&&startButton.IsEnabled,"timer page ready");
+        CapturePreview(previewDirectory,"01-timer");
         ShowPage(1);check(pages[1].Visibility==Visibility.Visible&&pages[0].Visibility==Visibility.Collapsed,"activity navigation");
+        CapturePreview(previewDirectory,"02-activity");
         ShowPage(2);check(gamesGate.Visibility==Visibility.Visible&&gamesPanel.Visibility==Visibility.Collapsed,"games PIN gate");
         ShowPage(3);check(settingsGate.Visibility==Visibility.Visible&&parentPanel.Visibility==Visibility.Collapsed,"settings PIN gate");
         parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);UpdateParentView();
         check(parentPanel.Visibility==Visibility.Visible&&gamesPanel.Visibility==Visibility.Visible,"parent pages unlocked");
+        ShowPage(2);CapturePreview(previewDirectory,"03-games");ShowPage(3);CapturePreview(previewDirectory,"04-settings");
         LockParent();check(parentPanel.Visibility==Visibility.Collapsed&&gamesPanel.Visibility==Visibility.Collapsed,"parent pages relock");
         ShowPage(0);UpdateLayout();check(countdown.ActualWidth>0&&startButton.ActualWidth>0,"timer layout rendered");
     }

@@ -112,7 +112,7 @@ internal sealed partial class Dashboard : Window
         lastTick=lastSaved=Native.Now();lastWall=DateTimeOffset.UtcNow;
         SyncSettings(); LockParent(); Refresh();
         if(state.Active!=null) status.Text="Restored session. Time while the app was closed was not charged.";
-        else status.Text="Select an approved game or wait for auto-start.";
+        else status.Text="Monitoring is running.";
         Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
         timer.Tick+=(_,_)=>{
             try{Tick();}
@@ -434,13 +434,13 @@ internal sealed partial class Dashboard : Window
         else overlay.Hide();
         if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
     }
-    internal void RunSessionSmoke(GameRule rule,IntPtr gameWindow,IntPtr unrelatedWindow,Action<bool,string> check)
+    internal void RunSessionSmoke(GameRule rule,IntPtr gameWindow,IntPtr unrelatedWindow,Action<bool,string> check,string? previewDirectory=null)
     {
         if(!smokeMode)throw new InvalidOperationException("Smoke mode required.");
         try
         {
             Show();
-            RunViewSmoke(check);
+            RunViewSmoke(check,previewDirectory);
             Start(rule);check(state.Active!=null&&state.Active.BudgetSeconds==60,"dashboard starts actual approved one-minute session");
             var now=lastTick;var wall=lastWall;
             void Sample(IntPtr hwnd,double seconds=1){now+=TimeSpan.FromSeconds(seconds);wall=wall.AddSeconds(seconds);Tick(now,wall,hwnd);}
@@ -488,7 +488,7 @@ internal sealed partial class Dashboard : Window
     private async void GameAction(string what)
     {
         if(!Authorized())return;
-        var g=state.Active?.Game??approvedGames.SelectedItem as GameRule??games.SelectedItem as GameRule;if(g==null)return;
+        var g=approvedGames.SelectedItem as GameRule;if(g==null)return;
         if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         if(Authorized())status.Text=await Task.Run(()=>GameDiscovery.Act(g,what));
     }

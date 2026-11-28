@@ -71,7 +71,7 @@ internal static class WindowsSmoke
                 var sessionStore=new StateStore(Path.Combine(temp,"session.json"));
                 var sessionState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
                 sessionState.SetPin("123456");sessionState.Games.Add(rule);sessionStore.Save(sessionState);
-                new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check);
+                new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check,Path.Combine(Path.GetDirectoryName(Path.GetFullPath(log))!,"ui-preview"));
                 GameDiscovery.Act(rule,"Minimize");
                 Check(System.Threading.SpinWait.SpinUntil(()=>IsIconic(gameWindow),5000),"real game window minimized");
                 GameDiscovery.Act(rule,"Close");
