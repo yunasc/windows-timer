@@ -119,7 +119,39 @@ internal static class GameDiscovery
             }
             catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) {}
         }
+        AddSteamCandidates(list);
         return list.DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToList();
+    }
+    private static void AddSteamCandidates(List<GameRule> list)
+    {
+        try
+        {
+            using var key=Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            var steam=key?.GetValue("SteamPath") as string;
+            if(string.IsNullOrWhiteSpace(steam))return;
+            var libs=new HashSet<string>(StringComparer.OrdinalIgnoreCase){steam};
+            var libraryFile=Path.Combine(steam,"steamapps","libraryfolders.vdf");
+            if(File.Exists(libraryFile))
+                foreach(System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(libraryFile),@"""path""\s+""([^""]+)"""))
+                    libs.Add(m.Groups[1].Value.Replace(@"\\",@"\"));
+            foreach(var lib in libs)
+            {
+                var apps=Path.Combine(lib,"steamapps");
+                if(!Directory.Exists(apps))continue;
+                foreach(var manifest in Directory.EnumerateFiles(apps,"appmanifest_*.acf"))
+                {
+                    var text=File.ReadAllText(manifest);
+                    var name=System.Text.RegularExpressions.Regex.Match(text,@"""name""\s+""([^""]+)""").Groups[1].Value;
+                    var dir=System.Text.RegularExpressions.Regex.Match(text,@"""installdir""\s+""([^""]+)""").Groups[1].Value;
+                    if(string.IsNullOrWhiteSpace(dir)||dir!=Path.GetFileName(dir))continue;
+                    var root=Path.Combine(apps,"common",dir);
+                    if(!Directory.Exists(root))continue;
+                    foreach(var exe in Directory.EnumerateFiles(root,"*.exe",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Take(100))
+                        list.Add(new((name==""?dir:name)+" — "+Path.GetFileName(exe),exe));
+                }
+            }
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException){}
     }
     internal static string Act(GameRule rule, string action)
     {

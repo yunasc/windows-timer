@@ -42,7 +42,7 @@ internal sealed class Dashboard : Window
     private readonly TextBox daily=new(), weekly=new(), duration=new();
     private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
     private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
-    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"};
+    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly Overlay overlay=new();
     private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
@@ -55,6 +55,9 @@ internal sealed class Dashboard : Window
     private TimeSpan cacheUntil;
     private GameRule? previousForeground, blockedGame;
     private DateOnly? blockedDay;
+    private IntPtr blockedWindow;
+    private TimeSpan lastBudgetRefresh;
+    private bool overtimeActive;
     private bool suppressedUntilLeave;
 
     internal Dashboard()
@@ -76,7 +79,7 @@ internal sealed class Dashboard : Window
         parentPanel.Children.Add(Heading("Parent settings"));
         parentPanel.Children.Add(Row(new TextBlock{Text="Daily min"},daily,new TextBlock{Text="Weekly min"},weekly,new TextBlock{Text="Session min"},duration));
         foreach(var t in new[]{daily,weekly,duration}) t.Width=65;
-        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto));
+        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login));
         parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
         parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
         parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
@@ -143,7 +146,7 @@ internal sealed class Dashboard : Window
     private void SyncSettings()
     {
         daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
-        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;
+        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;
         var selected=games.SelectedItem as GameRule;games.ItemsSource=state.Games.ToArray();games.SelectedItem=selected??state.Games.FirstOrDefault();
         if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
     }
@@ -155,6 +158,20 @@ internal sealed class Dashboard : Window
         if(!Authorized())return;
         state.DailyMinutes=d;state.WeeklyMinutes=w;state.SessionMinutes=s;state.Mode=(string)mode.SelectedItem;state.Action=(string)action.SelectedItem;
         state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;
+        try
+        {
+            using var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if(login.IsChecked==true)
+            {
+                var exe=Environment.ProcessPath ?? throw new InvalidOperationException("Executable path unavailable.");
+                if(Path.GetFileName(exe).Equals("dotnet.exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Run the published executable to configure startup.");
+                k.SetValue("WindowsTimer", "\""+exe+"\"");
+            }
+            else k.DeleteValue("WindowsTimer",false);
+            state.LaunchAtLogin=login.IsChecked==true;
+        }
+        catch(Exception ex) when(ex is UnauthorizedAccessException or IOException or InvalidOperationException or System.Security.SecurityException)
+        { Save();status.Text="Settings saved except Windows startup: "+ex.Message;return; }
         Save();Refresh();status.Text="Settings saved. Active session keeps its original mode and action; budget limits apply immediately.";
     }
     private async void Discover()
@@ -209,25 +226,39 @@ internal sealed class Dashboard : Window
     {
         var now=Native.Now();var wall=DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
         if(parentUnlocked&&(!Authorized()||locked))LockParent();
-        if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;return;}
-        if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overlay.Hide();return;}
+        if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;return;}
+        if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;overlay.Hide();return;}
         var hwnd=Native.GetForegroundWindow();var fg=Foreground(hwnd,now);
-        if(fg!=previousForeground){suppressedUntilLeave=false;previousForeground=fg;}
+        if(fg!=previousForeground){suppressedUntilLeave=false;blockedGame=null;blockedWindow=IntPtr.Zero;overtimeActive=false;previousForeground=fg;}
         var day=Today();
         if(state.Active==null)
         {
-            if(endUntil>now){overlay.Render(Native.ScreenFor(hwnd),"Session finished. Thanks for playing!",false,false,false,now);return;}
-            if(fg!=null&&state.Left(day)<=0)
+            bool overtime=fg!=null&&(state.Left(day)<=0||suppressedUntilLeave);
+            if(overtime&&fg!=null)
             {
-                if(blockedGame!=fg||blockedDay!=day){blockedGame=fg;blockedDay=day;Notify("Gaming budget used up.");if(state.Action!="Warn only")status.Text=GameDiscovery.Act(fg,state.Action);}
-                overlay.Render(Native.ScreenFor(hwnd),"Gaming budget used up",true,true,false,now);return;
+                if(overtimeActive&&delta<=2)state.Record(day,fg.Name,delta,true);
+                overtimeActive=true;
+                if(blockedGame!=fg||blockedDay!=day||blockedWindow!=hwnd)
+                {
+                    blockedGame=fg;blockedDay=day;blockedWindow=hwnd;
+                    Notify("Gaming time used up.");
+                    if(state.Action!="Warn only")status.Text=GameDiscovery.Act(fg,state.Action);
+                }
+                if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
+                overlay.Render(Native.ScreenFor(hwnd),"Gaming time used up",true,true,false,now);return;
             }
+            overtimeActive=false;
+            if(endUntil>now){overlay.Render(Native.ScreenFor(hwnd),"Session finished. Thanks for playing!",false,false,false,now);return;}
             overlay.Hide();
             if(state.AutoStart&&fg!=null&&!suppressedUntilLeave&&state.Left(day)>0)Start(fg);
+            else if(now-lastBudgetRefresh>=TimeSpan.FromSeconds(15)){RefreshBudget();lastBudgetRefresh=now;}
             return;
         }
         var a=state.Active;
-        bool charging=!a.Paused&&(a.Mode=="Manual timer"||a.Game==fg);
+        // All approved foreground games share one session allowance; switching does not reset it.
+        bool charging=!a.Paused&&(a.Mode=="Manual timer"||fg!=null);
+        string gameName=fg?.Name??a.Game?.Name??"Manual";
+        if(charging&&!a.GamesPlayed.Contains(gameName))a.GamesPlayed.Add(gameName);
         double before=Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(day));
         if(charging&&wasCharging)
         {
@@ -240,10 +271,10 @@ internal sealed class Dashboard : Window
                 {
                     var midnight=new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue),TimeZoneInfo.Local.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue)));
                     double first=Math.Clamp((midnight-priorWall).TotalSeconds,0,allowed);
-                    a.UsedSeconds+=state.Charge(oldDay,a.Game?.Name??"Manual",first);
-                    a.UsedSeconds+=state.Charge(day,a.Game?.Name??"Manual",Math.Min(allowed-first,a.BudgetSeconds-a.UsedSeconds));
+                    a.UsedSeconds+=state.Charge(oldDay,gameName,first);
+                    a.UsedSeconds+=state.Charge(day,gameName,Math.Min(allowed-first,a.BudgetSeconds-a.UsedSeconds));
                 }
-                else a.UsedSeconds+=state.Charge(day,a.Game?.Name??"Manual",allowed);
+                else a.UsedSeconds+=state.Charge(day,gameName,allowed);
             }
         }
         wasCharging=charging;
@@ -251,14 +282,14 @@ internal sealed class Dashboard : Window
         countdown.Text=Format(left);progress.Value=Math.Clamp(a.UsedSeconds/a.BudgetSeconds,0,1);tray.Text="Windows Timer · "+countdown.Text;
         if(left<=0.001)
         {
-            var g=a.Game;var policy=a.Action;Finish("Expired: "+policy);
+            var g=fg??a.Game;var policy=a.Action;Finish("Expired: "+policy);
             Notify("Time is up. Thanks for playing.");
             if(g!=null&&policy!="Warn only")status.Text=GameDiscovery.Act(g,policy);
-            endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;return;
+            endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;blockedWindow=hwnd;return;
         }
         string warning=before>10&&left<=10?"Time is almost up":before>60&&left<=60?"Save your progress":before>300&&left<=300?"Finish your match":before>600&&left<=600?"Plan your last match":before>a.BudgetSeconds/2&&left<=a.BudgetSeconds/2?"Half of your session remains":"";
         if(warning!=""){Notify(warning);transient=warning;transientUntil=now+TimeSpan.FromSeconds(5);}
-        status.Text=a.Paused?"Paused by parent":charging?"Counting play time":"Waiting for "+a.Game?.Name;
+        status.Text=a.Paused?"Paused by parent":charging?"Counting play time · "+gameName:"Waiting for an approved game";
         bool edge=left<=300;
         if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,left<=60,state.Pulse&&left<=10,now);
         else overlay.Hide();
@@ -275,7 +306,7 @@ internal sealed class Dashboard : Window
     private void Finish(string reason)
     {
         if(state.Active is not {} a)return;
-        state.History.Add(new(a.Started,DateTimeOffset.Now,a.Game?.Name??"Manual",a.Mode,a.BudgetSeconds/60,a.UsedSeconds/60,reason));
+        state.History.Add(new(a.Started,DateTimeOffset.Now,a.GamesPlayed.Count==0?a.Game?.Name??"Manual":string.Join(" + ",a.GamesPlayed),a.Mode,a.BudgetSeconds/60,a.UsedSeconds/60,reason));
         state.Active=null;wasCharging=false;suppressedUntilLeave=true;overlay.Hide();Save();Refresh();status.Text=reason;
     }
     private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
@@ -289,7 +320,7 @@ internal sealed class Dashboard : Window
     private void RefreshBudget()
     {
         var day=Today();double used=state.Used(day),week=state.WeekUsed(day);
-        totals.Text=$"Today  {Format(used)} / {state.DailyMinutes} min   •   Week  {Format(week)} / {state.WeeklyMinutes} min   •   Available  {Format(state.Left(day))}";
+        totals.Text=$"Today  {Format(used)} / {state.DailyMinutes} min   •   Week  {Format(week)} / {state.WeeklyMinutes} min   •   Available  {Format(state.Left(day))}   •   Overtime today  {Format(state.OvertimeDays.GetValueOrDefault(AppState.Key(day)))}";
         weekBars.Children.Clear();
         for(int i=0;i<7;i++){var date=AppState.Monday(day).AddDays(i);var value=state.Used(date);weekBars.Children.Add(Row(new TextBlock{Text=date.ToString("ddd"),Width=42},new ProgressBar{Width=240,Height=9,Maximum=Math.Max(1,state.DailyMinutes*60),Value=Math.Min(value,state.DailyMinutes*60)},new TextBlock{Text=Format(value),Foreground=Brushes.Gainsboro}));}
         gameStats.Text="All-time by game: "+string.Join("   ·   ",state.PerGame.OrderByDescending(x=>x.Value).Take(8).Select(x=>x.Key+" "+Format(x.Value)));

@@ -20,6 +20,7 @@ internal sealed class ActiveSession
     public double UsedSeconds { get; set; }
     public string Mode { get; set; } = "Foreground game time";
     public string Action { get; set; } = "Warn only";
+    public List<string> GamesPlayed { get; set; } = new();
     public bool Paused { get; set; }
 }
 internal sealed class AppState
@@ -36,6 +37,8 @@ internal sealed class AppState
     public bool Pulse { get; set; }
     public bool Sound { get; set; } = true;
     public bool AutoStart { get; set; } = true;
+    public bool LaunchAtLogin { get; set; }
+    public Dictionary<string, double> OvertimeDays { get; set; } = new();
     public List<GameRule> Games { get; set; } = new();
     public Dictionary<string, double> Days { get; set; } = new();
     public Dictionary<string, double> PerGame { get; set; } = new();
@@ -70,9 +73,15 @@ internal sealed class AppState
     public double Charge(DateOnly day, string game, double seconds)
     {
         double n = Math.Max(0, Math.Min(seconds, Left(day)));
-        Days[Key(day)] = Used(day) + n;
-        PerGame[game] = PerGame.GetValueOrDefault(game) + n;
+        Record(day, game, n, false);
         return n;
+    }
+    public void Record(DateOnly day, string game, double seconds, bool overtime)
+    {
+        if (seconds <= 0) return;
+        Days[Key(day)] = Used(day) + seconds;
+        PerGame[game] = PerGame.GetValueOrDefault(game) + seconds;
+        if (overtime) OvertimeDays[Key(day)] = OvertimeDays.GetValueOrDefault(Key(day)) + seconds;
     }
 }
 internal sealed class StateStore
