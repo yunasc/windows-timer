@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -19,205 +18,281 @@ internal static class Program
 {
     [STAThread] public static void Main()
     {
-        var app = new Application();
-        app.Run(new Dashboard());
+        using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
+        if (!first) return;
+        try { new Application().Run(new Dashboard()); }
+        catch (Exception e) { MessageBox.Show("Windows Timer cannot start: " + e.Message); }
     }
 }
 
-internal sealed record SessionRecord(DateTimeOffset Started, DateTimeOffset Ended, string Game, string Mode, double BudgetMinutes, double PlayedMinutes, string Reason);
-
 internal sealed class Dashboard : Window
 {
-    private readonly TextBox minutes = new() { Text = "60", Width = 80 };
-    private readonly TextBox game = new() { IsReadOnly = true, MinWidth = 250 };
-    private readonly ComboBox mode = new() { ItemsSource = new[] { "Foreground game time", "Manual timer" }, SelectedIndex = 0 };
-    private readonly ComboBox endAction = new() { ItemsSource = new[] { "Warn only", "Minimize", "Close", "Force terminate" }, SelectedIndex = 0 };
-    private readonly CheckBox pulse = new() { Content = "Gentle final pulse", IsChecked = false };
-    private readonly CheckBox sound = new() { Content = "Play warning sound", IsChecked = true };
-    private readonly TextBlock countdown = new() { FontSize = 58, FontWeight = FontWeights.Light, Foreground = Brushes.White };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gainsboro };
-    private readonly TextBlock totals = new() { Foreground = Brushes.Gainsboro };
-    private readonly ProgressBar progress = new() { Height = 8, Minimum = 0, Maximum = 1 };
-    private readonly DataGrid history = new() { IsReadOnly = true, AutoGenerateColumns = true, Height = 170, CanUserAddRows = false };
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Overlay overlay = new();
-    private readonly Forms.NotifyIcon tray = new() { Icon = System.Drawing.SystemIcons.Application, Text = "Windows Timer", Visible = true };
-    private readonly string historyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsTimer", "history.jsonl");
-    private readonly List<SessionRecord> records = new();
-    private SessionClock? clock;
-    private string target = "", sessionMode = "", policy = "", transient = "";
-    private DateTimeOffset started;
-    private TimeSpan lastTick, transientUntil;
-    private bool paused, locked, wasCharging, finalized;
-    private bool manual => sessionMode == "Manual timer";
+    private readonly StateStore store = new();
+    private readonly AppState state;
+    private readonly TextBlock countdown = new() { FontSize=60, Foreground=Brushes.White, FontWeight=FontWeights.Light };
+    private readonly TextBlock status = new() { TextWrapping=TextWrapping.Wrap, Foreground=Brushes.Gainsboro };
+    private readonly TextBlock totals = new() { Foreground=Brushes.White, FontSize=16, TextWrapping=TextWrapping.Wrap };
+    private readonly TextBlock gameStats = new() { Foreground=Brushes.Gainsboro, TextWrapping=TextWrapping.Wrap };
+    private readonly TextBlock auth = new() { Foreground=Brushes.Gainsboro };
+    private readonly ProgressBar progress = new() { Height=9, Minimum=0, Maximum=1 };
+    private readonly ComboBox games = new() { MinWidth=280, DisplayMemberPath="Name" };
+    private readonly DataGrid history = new() { IsReadOnly=true, AutoGenerateColumns=false, Height=220, CanUserAddRows=false };
+    private readonly StackPanel weekBars = new();
+    private readonly StackPanel parentPanel = new();
+    private readonly TextBox daily=new(), weekly=new(), duration=new();
+    private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
+    private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
+    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"};
+    private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
+    private readonly Overlay overlay=new();
+    private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
+    private TimeSpan lastTick, lastSaved, authUntil, transientUntil, endUntil;
+    private DateTimeOffset lastWall;
+    private string transient="";
+    private bool locked, wasCharging, allowExit, saveFailed, parentUnlocked;
+    private int cachedPid;
+    private GameRule? cachedRule;
+    private TimeSpan cacheUntil;
+    private GameRule? previousForeground, blockedGame;
+    private DateOnly? blockedDay;
+    private bool suppressedUntilLeave;
 
     internal Dashboard()
     {
-        Title = "Windows Timer"; Width = 790; Height = 770; MinWidth = 650; MinHeight = 600;
-        Background = new SolidColorBrush(Color.FromRgb(25,29,36)); Foreground = Brushes.White;
-        FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
-        var root = new StackPanel { Margin = new Thickness(24) };
-        Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        root.Children.Add(new TextBlock { Text = "Gaming session", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        root.Children.Add(countdown); countdown.Text = "—";
-        root.Children.Add(progress);
-        root.Children.Add(status); status.Text = "Choose a game or start a manual timer.";
-        var pick = Button("Browse…", () => { var dialog = new OpenFileDialog { Filter = "Windows executables (*.exe)|*.exe", CheckFileExists = true }; if (dialog.ShowDialog(this) == true) game.Text = dialog.FileName; });
-        root.Children.Add(Row(new TextBlock { Text = "Game executable", Width = 130 }, game, pick));
-        root.Children.Add(Row(new TextBlock { Text = "Duration (min)", Width = 130 }, minutes, mode));
-        root.Children.Add(Row(new TextBlock { Text = "At expiration", Width = 130 }, endAction, pulse, sound));
-        root.Children.Add(Row(Button("Start", Start), Button("Pause / resume", TogglePause), Button("+5 min", Extend), Button("End session", () => Finish("Ended manually")), Button("To tray", Hide)));
-        root.Children.Add(Row(Button("Minimize game", () => GameAction("Minimize")), Button("Close game", () => GameAction("Close")), Button("Force terminate", () => GameAction("Force terminate"))));
-        root.Children.Add(new TextBlock { Text = "Session history", FontSize = 21, Margin = new Thickness(0,16,0,8) });
-        root.Children.Add(totals); root.Children.Add(history);
-        root.Children.Add(new TextBlock { Text = "Local prototype · No account or network · Borderless/windowed games recommended", Foreground = Brushes.Gainsboro, Margin = new Thickness(0,12,0,0), TextWrapping = TextWrapping.Wrap });
-        tray.DoubleClick += (_, _) => Dispatcher.Invoke(() => { Show(); WindowState = WindowState.Normal; Activate(); });
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open timer", null, (_, _) => Dispatcher.Invoke(() => { Show(); WindowState = WindowState.Normal; Activate(); }));
-        menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(Close));
-        tray.ContextMenuStrip = menu;
-        timer.Tick += (_, _) => Tick();
-        SystemEvents.SessionSwitch += OnSessionSwitch;
-        Closed += (_, _) => { timer.Stop(); Finish("Timer exited"); SystemEvents.SessionSwitch -= OnSessionSwitch; overlay.Close(); tray.Dispose(); };
-        LoadHistory();
-        timer.Start();
+        state=store.Load();
+        Title="Windows Timer"; Width=850; Height=820; MinWidth=650; MinHeight=550;
+        Background=new SolidColorBrush(Color.FromRgb(25,29,36)); Foreground=Brushes.White;
+        FontFamily=new FontFamily("Segoe UI"); FontSize=14;
+        var root=new StackPanel{Margin=new Thickness(24)};
+        Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        root.Children.Add(Row(new TextBlock{Text="Gaming session",FontSize=26,FontWeight=FontWeights.SemiBold},Button("Parent access",Unlock),auth));
+        root.Children.Add(countdown); root.Children.Add(progress); root.Children.Add(status);
+        root.Children.Add(Row(games,Button("Start",()=>Start(games.SelectedItem as GameRule)),Button("Finish early",()=>Finish("Finished early")),Button("To tray",Hide)));
+        root.Children.Add(Heading("Time budget")); root.Children.Add(totals); root.Children.Add(weekBars); root.Children.Add(gameStats);
+        root.Children.Add(Heading("Recent sessions"));
+        foreach(var (label,path) in new[]{("Started","Started"),("Game","Game"),("Played (min)","PlayedMinutes"),("Reason","Reason")})
+            history.Columns.Add(new DataGridTextColumn{Header=label,Binding=new System.Windows.Data.Binding(path),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
+        root.Children.Add(history); root.Children.Add(parentPanel);
+        parentPanel.Children.Add(Heading("Parent settings"));
+        parentPanel.Children.Add(Row(new TextBlock{Text="Daily min"},daily,new TextBlock{Text="Weekly min"},weekly,new TextBlock{Text="Session min"},duration));
+        foreach(var t in new[]{daily,weekly,duration}) t.Width=65;
+        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto));
+        parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
+        parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
+        parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
+        var menu=new Forms.ContextMenuStrip();
+        menu.Items.Add("Open timer",null,(_,_)=>Dispatcher.Invoke(ShowDashboard));
+        menu.Items.Add("Exit (parent)",null,(_,_)=>Dispatcher.Invoke(Exit));
+        tray.ContextMenuStrip=menu;
+        tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(ShowDashboard);
+        Closing+=(_,e)=>{if(!allowExit){e.Cancel=true;Hide();}};
+        Closed+=(_,_)=>{timer.Stop();SystemEvents.SessionSwitch-=SessionSwitch;overlay.Close();tray.Dispose();};
+        SystemEvents.SessionSwitch+=SessionSwitch;
+        lastTick=lastSaved=Native.Now();lastWall=DateTimeOffset.UtcNow;
+        SyncSettings(); LockParent(); Refresh();
+        if(state.Active!=null) status.Text="Restored session. Time while the app was closed was not charged.";
+        else status.Text="Select an approved game or wait for auto-start.";
+        Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
+        timer.Tick+=(_,_)=>Tick();timer.Start();
     }
-
-    private static Button Button(string text, Action action)
+    private static TextBlock Heading(string s)=>new(){Text=s,FontSize=20,Foreground=Brushes.White,Margin=new Thickness(0,16,0,6)};
+    private static Button Button(string s,Action a){var b=new Button{Content=s,Padding=new Thickness(12,7,12,7)};b.Click+=(_,_)=>a();return b;}
+    private static WrapPanel Row(params UIElement[] elements)
     {
-        var b = new Button { Content = text, Padding = new Thickness(12,7,12,7), MinHeight = 32 };
-        b.Click += (_, _) => action(); return b;
+        var p=new WrapPanel{Margin=new Thickness(0,8,0,0)};
+        foreach(var e in elements){if(e is FrameworkElement f){f.Margin=new Thickness(0,0,8,5);f.VerticalAlignment=VerticalAlignment.Center;}p.Children.Add(e);}return p;
     }
-    private static WrapPanel Row(params UIElement[] children)
+    private void ShowDashboard(){Show();WindowState=WindowState.Normal;Activate();}
+    private bool Save()
     {
-        var row = new WrapPanel { Margin = new Thickness(0,10,0,0) };
-        foreach (var child in children)
+        try {store.Save(state);saveFailed=false;lastSaved=Native.Now();return true;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){saveFailed=true;status.Text="Storage failure: "+e.Message+". Session cannot safely continue.";overlay.Hide();return false;}
+    }
+    private bool Authorized()=>parentUnlocked && Native.Now()<authUntil;
+    private void LockParent(){parentUnlocked=false;parentPanel.Visibility=Visibility.Collapsed;auth.Text="Locked";SyncSettings();}
+    private void Unlock()
+    {
+        if(Authorized())return;
+        if(DateTimeOffset.UtcNow<state.RetryAfter){status.Text="Too many attempts. Try again after "+state.RetryAfter.ToLocalTime().ToString("T");return;}
+        bool setup=string.IsNullOrEmpty(state.Hash);
+        var pin=PromptPin(setup?"Create parent PIN":"Enter parent PIN");if(pin==null)return;
+        if(setup)
         {
-            if (child is FrameworkElement f) { f.Margin = new Thickness(0,0,8,5); f.VerticalAlignment = VerticalAlignment.Center; }
-            row.Children.Add(child);
+            if(pin!=PromptPin("Repeat parent PIN")){status.Text="PINs do not match.";return;}
+            try{state.SetPin(pin);}catch(ArgumentException e){status.Text=e.Message;return;}
+            if(!Save())return;
         }
-        return row;
+        else {bool ok=state.Verify(pin,DateTimeOffset.UtcNow);if(!Save()||!ok){status.Text="Incorrect PIN or storage failure.";return;}}
+        parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);parentPanel.Visibility=Visibility.Visible;auth.Text="Parent unlocked (5 min)";SyncSettings();
     }
-    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    private string? PromptPin(string title)
     {
-        Dispatcher.BeginInvoke(new Action(() =>
+        var w=new Window{Title=title,Owner=this,Width=340,Height=160,WindowStartupLocation=WindowStartupLocation.CenterOwner,ResizeMode=ResizeMode.NoResize};
+        var p=new StackPanel{Margin=new Thickness(16)};var box=new PasswordBox{MaxLength=12,FontSize=20};p.Children.Add(box);
+        var b=new Button{Content="Continue",IsDefault=true,Margin=new Thickness(0,10,0,0)};b.Click+=(_,_)=>w.DialogResult=true;p.Children.Add(b);w.Content=p;w.Loaded+=(_,_)=>box.Focus();
+        return w.ShowDialog()==true?box.Password:null;
+    }
+    private string? PromptText(string title,string initial="")
+    {
+        var w=new Window{Title=title,Owner=this,Width=550,Height=160,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var p=new StackPanel{Margin=new Thickness(16)};var box=new TextBox{Text=initial};p.Children.Add(box);
+        var b=new Button{Content="Continue",IsDefault=true,Margin=new Thickness(0,10,0,0)};b.Click+=(_,_)=>w.DialogResult=true;p.Children.Add(b);w.Content=p;
+        return w.ShowDialog()==true?box.Text.Trim():null;
+    }
+    private void ChangePin(){if(!Authorized())return;var pin=PromptPin("New parent PIN");if(pin==null||pin!=PromptPin("Repeat new PIN")||!Authorized())return;try{state.SetPin(pin);Save();LockParent();}catch(ArgumentException e){status.Text=e.Message;}}
+    private void SyncSettings()
+    {
+        daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
+        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;
+        var selected=games.SelectedItem as GameRule;games.ItemsSource=state.Games.ToArray();games.SelectedItem=selected??state.Games.FirstOrDefault();
+        if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
+    }
+    private void SaveSettings()
+    {
+        if(!Authorized())return;
+        if(!int.TryParse(daily.Text,out int d)||!int.TryParse(weekly.Text,out int w)||!int.TryParse(duration.Text,out int s)||d<1||d>1440||w<1||w>10080||s<1||s>720){status.Text="Invalid limits.";return;}
+        if((string)action.SelectedItem=="Force terminate"&&MessageBox.Show(this,"Force termination can lose progress. Enable?","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        if(!Authorized())return;
+        state.DailyMinutes=d;state.WeeklyMinutes=w;state.SessionMinutes=s;state.Mode=(string)mode.SelectedItem;state.Action=(string)action.SelectedItem;
+        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;
+        Save();Refresh();status.Text="Settings saved. Active session keeps its original mode and action; budget limits apply immediately.";
+    }
+    private async void Discover()
+    {
+        if(!Authorized())return;
+        status.Text="Scanning installed shortcuts, registry and running windows...";
+        var candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToArray());
+        if(!Authorized())return;
+        var w=new Window{Title="Game candidates — verify actual game, not launcher",Owner=this,Width=780,Height=520,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var p=new DockPanel{Margin=new Thickness(12)};
+        var list=new ListBox{ItemsSource=candidates.Select(x=>x.Name+"  |  "+x.Path).ToArray()};
+        var b=new Button{Content="Approve selected candidate",Margin=new Thickness(0,10,0,0)};DockPanel.SetDock(b,Dock.Bottom);p.Children.Add(b);p.Children.Add(list);w.Content=p;b.Click+=(_,_)=>{if(list.SelectedIndex>=0)w.DialogResult=true;};
+        if(w.ShowDialog()==true&&Authorized())Approve(candidates[list.SelectedIndex]);
+    }
+    private void Browse(){if(!Authorized())return;var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog(this)==true&&Authorized())Approve(new(Path.GetFileNameWithoutExtension(d.FileName),d.FileName));}
+    private void Approve(GameRule candidate)
+    {
+        var name=PromptText("Display name",candidate.Name);if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
+        string? marker=null;
+        if(GameDiscovery.IsJava(candidate.Path))
         {
-            if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
-            { locked = true; wasCharging = false; overlay.Hide(); }
-            else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect)
-            { locked = false; lastTick = Native.Now(); wasCharging = false; }
-        }));
+            marker=PromptText("Java: exact unique main class or JAR argument (no tokens)");
+            if(string.IsNullOrWhiteSpace(marker)||!Authorized())return;
+            if(marker.StartsWith("-")||marker.Length<5||!(marker.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||marker.Contains('.'))){status.Text="Choose a distinctive class name or JAR argument.";return;}
+        }
+        state.Games.Add(new(name,candidate.Path,marker));cachedPid=0;Save();SyncSettings();
     }
-    private void Start()
+    private void RemoveGame(){if(!Authorized()||games.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
+    private static DateOnly Today()=>DateOnly.FromDateTime(DateTime.Now);
+    private void Start(GameRule? g)
     {
-        if (clock != null && !finalized) { status.Text = "End the current session first."; return; }
-        if (!double.TryParse(minutes.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var m) || !double.IsFinite(m) || m < 1 || m > 720)
-        { status.Text = "Duration must be between 1 and 720 minutes."; return; }
-        target = game.Text; sessionMode = (string)mode.SelectedItem; policy = (string)endAction.SelectedItem;
-        if ((!manual || policy != "Warn only") && !File.Exists(target))
-        { status.Text = "Select the actual game executable."; return; }
-        if (policy == "Force terminate" && MessageBox.Show(this, "Force termination may lose unsaved progress. Enable for this session?", "Windows Timer", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        clock = new SessionClock(TimeSpan.FromMinutes(m)); started = DateTimeOffset.Now;
-        lastTick = Native.Now(); wasCharging = false; paused = false; finalized = false;
-        transient = ""; status.Text = "Session started.";
-        countdown.Text = Format(clock.Remaining);
+        if(saveFailed||string.IsNullOrEmpty(state.Hash)||state.Active!=null)return;
+        if(g==null&&(state.Mode!="Manual timer"||state.Action!="Warn only")){status.Text="Choose an approved game.";return;}
+        if(g!=null&&!state.Games.Contains(g))return;
+        double seconds=Math.Min(state.SessionMinutes*60,state.Left(Today()));
+        if(seconds<=0){status.Text="Daily or weekly budget exhausted.";return;}
+        state.Active=new(){Started=DateTimeOffset.Now,Game=g,BudgetSeconds=seconds,Mode=state.Mode,Action=state.Action};
+        lastTick=Native.Now();lastWall=DateTimeOffset.UtcNow;wasCharging=false;transient="";endUntil=TimeSpan.Zero;
+        if(!Save())return;Refresh();status.Text="Session started.";
     }
-
+    private GameRule? Foreground(IntPtr hwnd,TimeSpan now)
+    {
+        Native.GetWindowThreadProcessId(hwnd,out uint pid);
+        if(pid==0)return null;
+        if(cachedPid==(int)pid&&now<cacheUntil)return cachedRule;
+        cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;
+        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));}
+        catch(ArgumentException){}
+        return cachedRule;
+    }
     private void Tick()
     {
-        var c = clock;
-        if (c == null || finalized) return;
-        var now = Native.Now(); var delta = now - lastTick; lastTick = now;
-        var hwnd = Native.GetForegroundWindow();
-        bool foreground = Native.Matches(Native.ForegroundPath(hwnd), target);
-        bool charging = !paused && !locked && (manual || foreground);
-        // Foreground sampling is approximate; do not infer activity across long UI stalls.
-        var warning = c.Advance(delta > TimeSpan.FromSeconds(2) && !manual ? TimeSpan.Zero : delta, wasCharging && charging);
-        wasCharging = charging;
-        countdown.Text = Format(c.Remaining);
-        progress.Value = Math.Clamp(c.Elapsed.TotalSeconds / c.Budget.TotalSeconds, 0, 1);
-        tray.Text = "Windows Timer · " + countdown.Text;
-        if (warning == Warning.Expired)
+        var now=Native.Now();var wall=DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
+        if(parentUnlocked&&(!Authorized()||locked))LockParent();
+        if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;return;}
+        if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overlay.Hide();return;}
+        var hwnd=Native.GetForegroundWindow();var fg=Foreground(hwnd,now);
+        if(fg!=previousForeground){suppressedUntilLeave=false;previousForeground=fg;}
+        var day=Today();
+        if(state.Active==null)
         {
-            Notify("Time is up. Thanks for playing.");
-            var result = policy == "Warn only" ? "No automatic game action." : Native.ActOnGame(target, policy);
-            Finish("Expired: " + policy);
-            status.Text = "Time is up. " + result;
-            tray.ShowBalloonTip(5000, "Session finished", status.Text, Forms.ToolTipIcon.Info);
-            Show(); WindowState = WindowState.Normal; // no forced foreground activation
+            if(endUntil>now){overlay.Render(Native.ScreenFor(hwnd),"Session finished. Thanks for playing!",false,false,false,now);return;}
+            if(fg!=null&&state.Left(day)<=0)
+            {
+                if(blockedGame!=fg||blockedDay!=day){blockedGame=fg;blockedDay=day;Notify("Gaming budget used up.");if(state.Action!="Warn only")status.Text=GameDiscovery.Act(fg,state.Action);}
+                overlay.Render(Native.ScreenFor(hwnd),"Gaming budget used up",true,true,false,now);return;
+            }
+            overlay.Hide();
+            if(state.AutoStart&&fg!=null&&!suppressedUntilLeave&&state.Left(day)>0)Start(fg);
             return;
         }
-        if (warning != Warning.None)
+        var a=state.Active;
+        bool charging=!a.Paused&&(a.Mode=="Manual timer"||a.Game==fg);
+        double before=Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(day));
+        if(charging&&wasCharging)
         {
-            var text = warning switch
+            // Exclude long ambiguous gaps in foreground mode; apportion midnight by local date.
+            if(delta<=2||a.Mode=="Manual timer")
             {
-                Warning.Half => "Half of your session remains.",
-                Warning.TenMinutes => "10 minutes left — plan your last match.",
-                Warning.FiveMinutes => "5 minutes left — finish your match.",
-                Warning.OneMinute => "1 minute left — save your progress.",
-                Warning.TenSeconds => "Time is almost up.",
-                _ => ""
-            };
-            Notify(text); transient = text; transientUntil = now + TimeSpan.FromSeconds(6);
+                double allowed=Math.Min(delta,Math.Max(0,a.BudgetSeconds-a.UsedSeconds));
+                var oldDay=DateOnly.FromDateTime(priorWall.LocalDateTime);
+                if(oldDay!=day&&wall>priorWall&&(wall-priorWall).TotalSeconds<=delta+2)
+                {
+                    var midnight=new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue),TimeZoneInfo.Local.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue)));
+                    double first=Math.Clamp((midnight-priorWall).TotalSeconds,0,allowed);
+                    a.UsedSeconds+=state.Charge(oldDay,a.Game?.Name??"Manual",first);
+                    a.UsedSeconds+=state.Charge(day,a.Game?.Name??"Manual",Math.Min(allowed-first,a.BudgetSeconds-a.UsedSeconds));
+                }
+                else a.UsedSeconds+=state.Charge(day,a.Game?.Name??"Manual",allowed);
+            }
         }
-        status.Text = paused ? "Paused manually" : locked ? "Windows session locked" : charging ? "Counting play time" : "Waiting for the selected game";
-        bool show = !paused && !locked && (manual || foreground);
-        bool edge = c.Remaining.TotalSeconds <= 300;
-        if (show && (edge || now < transientUntil))
+        wasCharging=charging;
+        double left=Math.Max(0,Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(day)));
+        countdown.Text=Format(left);progress.Value=Math.Clamp(a.UsedSeconds/a.BudgetSeconds,0,1);tray.Text="Windows Timer · "+countdown.Text;
+        if(left<=0.001)
         {
-            var text = edge ? Format(c.Remaining) + (c.Remaining.TotalSeconds <= 60 ? " · Save your progress" : " · Finish your match") : transient;
-            overlay.Render(Native.ScreenFor(hwnd), text, edge, c.Remaining.TotalSeconds <= 60, pulse.IsChecked == true && c.Remaining.TotalSeconds <= 10, now);
+            var g=a.Game;var policy=a.Action;Finish("Expired: "+policy);
+            Notify("Time is up. Thanks for playing.");
+            if(g!=null&&policy!="Warn only")status.Text=GameDiscovery.Act(g,policy);
+            endUntil=now+TimeSpan.FromSeconds(5);blockedGame=g;blockedDay=day;return;
         }
+        string warning=before>10&&left<=10?"Time is almost up":before>60&&left<=60?"Save your progress":before>300&&left<=300?"Finish your match":before>600&&left<=600?"Plan your last match":before>a.BudgetSeconds/2&&left<=a.BudgetSeconds/2?"Half of your session remains":"";
+        if(warning!=""){Notify(warning);transient=warning;transientUntil=now+TimeSpan.FromSeconds(5);}
+        status.Text=a.Paused?"Paused by parent":charging?"Counting play time":"Waiting for "+a.Game?.Name;
+        bool edge=left<=300;
+        if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,left<=60,state.Pulse&&left<=10,now);
         else overlay.Hide();
+        if(now-lastSaved>=TimeSpan.FromSeconds(2)){Save();RefreshBudget();}
     }
-
-    private void Notify(string text)
+    private void SessionSwitch(object sender,SessionSwitchEventArgs e)
     {
-        if (sound.IsChecked == true) System.Media.SystemSounds.Asterisk.Play();
-        tray.ShowBalloonTip(3500, "Windows Timer", text, Forms.ToolTipIcon.Info);
+        Dispatcher.BeginInvoke(new Action(()=>{
+            if(e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect){locked=true;wasCharging=false;LockParent();overlay.Hide();Save();}
+            else if(e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect){locked=false;wasCharging=false;lastTick=Native.Now();lastWall=DateTimeOffset.UtcNow;}
+        }));
     }
-    private void TogglePause()
-    {
-        if (clock == null || finalized) return;
-        paused = !paused; wasCharging = false; lastTick = Native.Now();
-        if (paused) overlay.Hide();
-    }
-    private void Extend()
-    {
-        if (clock == null || finalized) return;
-        clock.Extend(TimeSpan.FromMinutes(5)); transient = "5 extra minutes"; transientUntil = Native.Now() + TimeSpan.FromSeconds(4);
-    }
-    private void GameAction(string action)
-    {
-        var path = clock != null && !finalized ? target : game.Text;
-        if (action == "Force terminate" && MessageBox.Show(this, "Terminate the selected game? Unsaved progress may be lost.", "Windows Timer", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        status.Text = Native.ActOnGame(path, action);
-    }
+    private void Notify(string msg){if(state.Sound)System.Media.SystemSounds.Asterisk.Play();tray.ShowBalloonTip(3000,"Windows Timer",msg,Forms.ToolTipIcon.Info);}
     private void Finish(string reason)
     {
-        if (clock == null || finalized) return;
-        finalized = true; wasCharging = false; overlay.Hide();
-        var record = new SessionRecord(started, DateTimeOffset.Now, string.IsNullOrEmpty(target) ? "(manual)" : Path.GetFileName(target), sessionMode, Math.Round(clock.Budget.TotalMinutes, 2), Math.Round(clock.Elapsed.TotalMinutes, 2), reason);
-        records.Add(record);
-        try { Directory.CreateDirectory(Path.GetDirectoryName(historyPath)!); File.AppendAllText(historyPath, JsonSerializer.Serialize(record) + Environment.NewLine); status.Text = reason; }
-        catch (IOException ex) { status.Text = "History write failed: " + ex.Message; }
-        catch (UnauthorizedAccessException ex) { status.Text = "History write failed: " + ex.Message; }
-        RefreshHistory();
+        if(state.Active is not {} a)return;
+        state.History.Add(new(a.Started,DateTimeOffset.Now,a.Game?.Name??"Manual",a.Mode,a.BudgetSeconds/60,a.UsedSeconds/60,reason));
+        state.Active=null;wasCharging=false;suppressedUntilLeave=true;overlay.Hide();Save();Refresh();status.Text=reason;
     }
-    private void LoadHistory()
+    private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
+    private void TogglePause(){if(!Authorized()||state.Active is not {} a)return;a.Paused=!a.Paused;wasCharging=false;lastTick=Native.Now();Save();}
+    private void GameAction(string what){if(!Authorized())return;var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;if(Authorized())status.Text=GameDiscovery.Act(g,what);}
+    private void Exit(){if(!Authorized()){ShowDashboard();Unlock();}if(!Authorized())return;if(!Save())return;allowExit=true;Close();}
+    private void Refresh()
     {
-        try { if (File.Exists(historyPath)) foreach (var line in File.ReadLines(historyPath)) { try { var r = JsonSerializer.Deserialize<SessionRecord>(line); if (r != null) records.Add(r); } catch (JsonException) { } } }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = "History read failed: " + ex.Message; }
-        RefreshHistory();
+        var a=state.Active;countdown.Text=a==null?"—":Format(Math.Min(a.BudgetSeconds-a.UsedSeconds,state.Left(Today())));history.ItemsSource=state.History.OrderByDescending(x=>x.Started).Take(100).ToArray();RefreshBudget();
     }
-    private void RefreshHistory()
+    private void RefreshBudget()
     {
-        history.ItemsSource = records.OrderByDescending(r => r.Started).ToArray();
-        totals.Text = $"Today: {records.Where(r => r.Started.LocalDateTime.Date == DateTime.Today).Sum(r => r.PlayedMinutes):0.0} min   ·   All sessions: {records.Count}";
+        var day=Today();double used=state.Used(day),week=state.WeekUsed(day);
+        totals.Text=$"Today  {Format(used)} / {state.DailyMinutes} min   •   Week  {Format(week)} / {state.WeeklyMinutes} min   •   Available  {Format(state.Left(day))}";
+        weekBars.Children.Clear();
+        for(int i=0;i<7;i++){var date=AppState.Monday(day).AddDays(i);var value=state.Used(date);weekBars.Children.Add(Row(new TextBlock{Text=date.ToString("ddd"),Width=42},new ProgressBar{Width=240,Height=9,Maximum=Math.Max(1,state.DailyMinutes*60),Value=Math.Min(value,state.DailyMinutes*60)},new TextBlock{Text=Format(value),Foreground=Brushes.Gainsboro}));}
+        gameStats.Text="All-time by game: "+string.Join("   ·   ",state.PerGame.OrderByDescending(x=>x.Value).Take(8).Select(x=>x.Key+" "+Format(x.Value)));
     }
-    private static string Format(TimeSpan value)
-    {
-        var seconds = (int)Math.Ceiling(value.TotalSeconds);
-        return $"{seconds / 60:00}:{seconds % 60:00}";
-    }
+    private static string Format(double sec){var n=(long)Math.Ceiling(Math.Max(0,sec));return $"{n/60:00}:{n%60:00}";}
 }
