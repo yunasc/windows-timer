@@ -24,6 +24,13 @@ internal static class Updater
         }
         catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
     }
+    // Do not silently switch a standalone installation to a runtime-dependent executable.
+#if LITE_BUILD
+    internal const string ReleaseAsset="WindowsTimer-lite.exe";
+#else
+    internal const string ReleaseAsset="WindowsTimer.exe";
+#endif
+    private static bool IsInstallName(string path)=>Path.GetFileName(path).Equals("WindowsTimer.exe",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(path).Equals("WindowsTimer-lite.exe",StringComparison.OrdinalIgnoreCase);
     internal static Version CurrentVersion=>typeof(Updater).Assembly.GetName().Version??new Version(0,0,0,0);
     internal static async Task<(string Path,string Hash)?> DownloadAsync()
     {
@@ -33,13 +40,13 @@ internal static class Updater
         using var meta=await http.GetAsync(Api+"/releases/latest");
         if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("No public release available yet.");
         meta.EnsureSuccessStatusCode();
-        var release=WindowsTimer.Core.ReleaseInfo.Parse(await meta.Content.ReadAsStringAsync(),CurrentVersion);
+        var release=WindowsTimer.Core.ReleaseInfo.Parse(await meta.Content.ReadAsStringAsync(),CurrentVersion,ReleaseAsset);
         if(release==null)return null;
         var version=release.Version;var digest=release.Hash;var size=release.Size;
         Directory.CreateDirectory(Root);
         var staged=Path.Combine(Root,"WindowsTimer-"+version.ToString(3)+".exe");
         var temp=staged+".part";
-        using(var req=new HttpRequestMessage(HttpMethod.Get,"https://github.com/yunasc/windows-timer/releases/download/v"+version.ToString(3)+"/WindowsTimer.exe"))
+        using(var req=new HttpRequestMessage(HttpMethod.Get,"https://github.com/yunasc/windows-timer/releases/download/v"+version.ToString(3)+"/"+ReleaseAsset))
         {
             using var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();
             await using var src=await response.Content.ReadAsStreamAsync();
@@ -68,7 +75,7 @@ internal static class Updater
     internal static void Apply(string staged,string hash)
     {
         var current=Environment.ProcessPath??throw new InvalidOperationException("Executable path unavailable.");
-        if(!Path.GetFileName(current).Equals("WindowsTimer.exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Use the original WindowsTimer.exe filename.");
+        if(!IsInstallName(current))throw new InvalidOperationException("Use the original WindowsTimer.exe or WindowsTimer-lite.exe filename.");
         var helper=Path.Combine(Root,"update-helper-"+Guid.NewGuid().ToString("N")+".exe");
         File.Copy(current,helper);
         var start=new ProcessStartInfo(helper){UseShellExecute=false,CreateNoWindow=true};
@@ -87,7 +94,7 @@ internal static class Updater
             if(!Path.GetDirectoryName(self)!.Equals(Root,StringComparison.OrdinalIgnoreCase)||
                !Path.GetFileName(self).StartsWith("update-helper-",StringComparison.Ordinal)||
                !Path.GetDirectoryName(stage)!.Equals(Root,StringComparison.OrdinalIgnoreCase)||
-               !Path.GetFileName(target).Equals("WindowsTimer.exe",StringComparison.OrdinalIgnoreCase)||
+               !IsInstallName(target)||
                !Verify(stage,hash))throw new InvalidDataException("Invalid update location or digest.");
             try{using var old=Process.GetProcessById(pid);if(!old.WaitForExit(30000))throw new TimeoutException("App did not exit.");}
             catch(ArgumentException){}

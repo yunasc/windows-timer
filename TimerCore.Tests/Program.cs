@@ -114,3 +114,9 @@ try
     Check(pinStore.Load().Hash==pinState.Hash,"PIN change refreshes backup credentials");
 }
 finally{if(System.IO.Directory.Exists(pinDir))System.IO.Directory.Delete(pinDir,true);}
+
+// Both release channels share a version but never silently substitute the other package.
+string channelMetadata=System.Text.Json.JsonSerializer.Serialize(new{tag_name="v0.0.9",assets=new[]{new{name="WindowsTimer.exe",digest=goodHash,size=90_000_000L},new{name="WindowsTimer-lite.exe",digest="sha256:"+new string('b',64),size=200_000L}}});
+Check(ReleaseInfo.Parse(channelMetadata,new Version(0,0,8,0))?.Size==90_000_000L,"standalone update stays standalone");
+Check(ReleaseInfo.Parse(channelMetadata,new Version(0,0,8,0),"WindowsTimer-lite.exe")?.Size==200_000L,"lite update selects exact asset");
+try{ReleaseInfo.Parse(metadata("v0.0.9",goodHash,100),new Version(0,0,8,0),"WindowsTimer-lite.exe");throw new Exception("missing lite asset must not fall back");}catch(System.IO.InvalidDataException){Check(true,"missing lite asset rejected");}

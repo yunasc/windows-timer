@@ -42,8 +42,15 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ steps.version.outputs.value }}"
-          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$version -o release
+          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Version=$version -o release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:LiteBuild=true -p:Version=$version -o lite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item lite/WindowsTimer.exe release/WindowsTimer-lite.exe
+          $standalone = (Get-Item release/WindowsTimer.exe).Length
+          $lite = (Get-Item release/WindowsTimer-lite.exe).Length
+          Write-Host "Standalone: $standalone bytes; Lite: $lite bytes"
+          if ($standalone -gt 120000000 -or $lite -gt 2000000) { throw "Executable size regression" }
       - name: Run published Windows smoke test
         shell: pwsh
         run: |
@@ -52,6 +59,15 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Smoke test timed out" }
           if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Smoke test failed ($($p.ExitCode))" }
+      - name: Run lightweight Windows smoke test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force lite-smoke | Out-Null
+          $log = Join-Path $PWD "lite-smoke/smoke-test.log"
+          $p = Start-Process -FilePath (Join-Path $PWD "release/WindowsTimer-lite.exe") -ArgumentList @('--smoke-test', ('"' + $log + '"')) -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Lite smoke test timed out" }
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Lite smoke test failed ($($p.ExitCode))" }
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,6 +77,7 @@ jobs:
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { exit 0 }
           $digest = (Get-FileHash release/WindowsTimer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$digest  WindowsTimer.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
-          gh release create $tag release/WindowsTimer.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
+          $liteDigest = (Get-FileHash release/WindowsTimer-lite.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$digest  WindowsTimer.exe", "$liteDigest  WindowsTimer-lite.exe") | Set-Content release/SHA256SUMS.txt -Encoding ascii
+          gh release create $tag release/WindowsTimer.exe release/WindowsTimer-lite.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
           exit $LASTEXITCODE

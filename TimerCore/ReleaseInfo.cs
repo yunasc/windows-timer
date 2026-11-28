@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace WindowsTimer.Core;
 public sealed record ReleaseInfo(Version Version,string Hash,long Size)
 {
-    public static ReleaseInfo? Parse(string json,Version current)
+    public static ReleaseInfo? Parse(string json,Version current,string assetName="WindowsTimer.exe")
     {
         using var doc=JsonDocument.Parse(json);
         var root=doc.RootElement;
@@ -12,7 +12,7 @@ public sealed record ReleaseInfo(Version Version,string Hash,long Size)
         var version=new Version(latest.Major,latest.Minor,latest.Build,0);
         var installed=new Version(current.Major,current.Minor,Math.Max(0,current.Build),Math.Max(0,current.Revision));
         if(version<=installed)return null;
-        var asset=root.GetProperty("assets").EnumerateArray().FirstOrDefault(x=>x.GetProperty("name").GetString()=="WindowsTimer.exe");
+        var asset=root.GetProperty("assets").EnumerateArray().FirstOrDefault(x=>x.GetProperty("name").GetString()==assetName);
         if(asset.ValueKind==JsonValueKind.Undefined)throw new InvalidDataException("Release executable missing.");
         var digest=asset.GetProperty("digest").GetString()??"";
         if(!digest.StartsWith("sha256:")||digest.Length!=71||!digest[7..].All(Uri.IsHexDigit))throw new InvalidDataException("Release SHA-256 missing.");

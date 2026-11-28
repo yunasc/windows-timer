@@ -2,7 +2,7 @@
 
 A Windows gaming timer and entertainment activity tracker for families and anyone who wants to manage their screen time. Use it as a simple countdown, track time spent in games, or set daily and weekly gaming limits.
 
-**[Download Windows Timer for Windows 10/11 (x64)](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer.exe)** · [All releases](https://github.com/yunasc/windows-timer/releases)
+**[Download lightweight Windows Timer (x64)](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer-lite.exe)** (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)) · [Standalone edition](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer.exe) · [All releases](https://github.com/yunasc/windows-timer/releases)
 
 ## What it does
 
@@ -14,11 +14,11 @@ A Windows gaming timer and entertainment activity tracker for families and anyon
 
 ## Get started
 
-1. Download `WindowsTimer.exe` using the link above.
+1. Download the lightweight `WindowsTimer-lite.exe` if .NET 10 Desktop Runtime is installed, otherwise install the runtime once or download the compressed standalone `WindowsTimer.exe`.
 2. Move it into a dedicated folder in your user account, such as `%LOCALAPPDATA%\Programs\WindowsTimer`, and double-click it.
 3. Create a parent PIN and choose your games and limits. For statistics only, turn off **Enforce limits** in Parent settings.
 
-No installer, separate .NET installation, GitHub account or administrator rights are needed for normal use.
+No app installer, GitHub account or administrator rights are needed for normal use. The standalone edition includes the runtime; the lightweight edition uses the shared runtime. Updates keep the installed edition.
 
 [Installation and user guide](docs/installation.md) · [Build from source and run tests](docs/build.md) · [Technical documentation](docs/parent-controls.md)
 

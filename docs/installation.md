@@ -4,11 +4,11 @@
 
 ## Install on Windows
 
-Windows 10 or 11, x64. No separate .NET installation or administrator privileges are required for normal use. Windows Timer is currently a portable executable, not an MSI or setup wizard.
+Windows 10 or 11, x64. Windows Timer is a portable executable, not an MSI or setup wizard. The lightweight edition uses the shared .NET 10 Desktop Runtime; install it once if needed with `winget install Microsoft.DotNet.DesktopRuntime.10`. The standalone edition bundles a compressed runtime and requires no separate .NET installation. Neither edition requires administrator privileges for normal use.
 
-1. [Download the latest WindowsTimer.exe](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer.exe).
+1. [Download lightweight WindowsTimer-lite.exe](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer-lite.exe) or [compressed standalone WindowsTimer.exe](https://github.com/yunasc/windows-timer/releases/latest/download/WindowsTimer.exe).
 2. In File Explorer, enter `%LOCALAPPDATA%\Programs` in the address bar (create the Programs folder under LocalAppData if it does not exist). Create a folder named `WindowsTimer`.
-3. Move the downloaded file into that folder. Keep the filename `WindowsTimer.exe` so automatic updates can replace it.
+3. Move the downloaded file into that folder. Keep the original filename so automatic updates can replace it. Install only one edition in the folder.
 4. Double-click the executable. Create a parent PIN of 6–12 digits and repeat it to confirm.
 
 The file is currently unsigned. Windows may show a SmartScreen warning. Verify that it came from this project's GitHub Releases and optionally compare its SHA-256 with the checksum published there. Do not ignore a security warning if the file or its origin is unexpected.
@@ -44,7 +44,7 @@ The app cannot track time while it is not running. Lock and sleep periods do not
 
 ## Updates
 
-Automatic updates are enabled by default. Windows Timer checks public GitHub Releases while idle, verifies the downloaded file against its SHA-256 digest, and replaces and restarts the executable outside an active timer session or recognized entertainment activity. The old executable is retained as `WindowsTimer.exe.backup`.
+Automatic updates are enabled by default. Windows Timer checks public GitHub Releases while idle, verifies the downloaded file against its SHA-256 digest, and replaces and restarts the executable outside an active timer session or recognized entertainment activity. The old executable is retained with a `.backup` suffix. Updates select the same edition (standalone or lightweight), so existing standalone installations do not acquire a new runtime prerequisite. To switch editions, exit the app and replace the old executable manually; if Windows startup is enabled, toggle it off/on in Settings to refresh the executable path.
 
 You can also use **Check for updates** in Parent settings. If an update fails, exit the application and manually replace the executable with a fresh download. Keep its original filename and writable folder. Settings, PIN and statistics are stored separately and survive executable replacement.
 
