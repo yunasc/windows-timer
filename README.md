@@ -16,7 +16,7 @@ A Windows gaming timer and entertainment activity tracker for families and anyon
 
 1. Download the lightweight `WindowsTimer-lite.exe` if .NET 10 Desktop Runtime is installed, otherwise install the runtime once or download the compressed standalone `WindowsTimer.exe`.
 2. Move it into a dedicated folder in your user account, such as `%LOCALAPPDATA%\Programs\WindowsTimer`, and double-click it.
-3. Create a parent PIN and choose your games and limits. For statistics only, turn off **Enforce limits** in Parent settings.
+3. Create a parent PIN and choose your games and limits. For statistics only, turn off **Turn on time limits** in Settings.
 
 No app installer, GitHub account or administrator rights are needed for normal use. The standalone edition includes the runtime; the lightweight edition uses the shared runtime. Updates keep the installed edition.
 

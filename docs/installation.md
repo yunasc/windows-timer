@@ -15,24 +15,24 @@ The file is currently unsigned. Windows may show a SmartScreen warning. Verify t
 
 ## Set up gaming limits
 
-Open **Parent access** using your PIN. Choose daily, weekly and session limits, then choose the timing mode:
+Press **Unlock** under Parent access and enter your PIN. On the **Settings** page, choose the limits per day, per week and for one session, then choose how play time is counted:
 
-- **Foreground game time:** only approved games in the foreground consume the session allowance. Switching between approved games does not reset it.
-- **Manual timer:** elapsed awake, unlocked time counts regardless of the foreground application.
+- **Only while an approved game is on screen:** only approved games in the foreground consume the session allowance. Switching between approved games does not reset it.
+- **Nonstop from the moment a session starts:** elapsed awake, unlocked time counts regardless of the foreground application.
 
-Use **Discover games** or **Browse executable** to approve the actual game process, rather than its launcher. Java games may need a distinct main class or JAR argument. Enable **Auto-start approved games** to start a session automatically when an approved game comes into focus. Alternatively, select a game and press **Start**.
+On the **Games** page, use **Find games on this PC** or **Add by file** to approve the actual game process, rather than its launcher. Java games may need a distinct main class or JAR argument. Enable **Start a session by itself when an approved game opens** to start sessions automatically. Alternatively, pick a game on the **Timer** page and press **Start session**.
 
-Select the expiration action: Warn only, Minimize, Close, or Force terminate. Force termination may lose unsaved progress. Save settings. You can optionally enable sound, a gentle final pulse, and the full-screen end notice.
+Under **When time runs out**, choose: just show a reminder, minimize the game, ask the game to close, or force the game to quit. Forcing the game to quit may lose unsaved progress. Press **Save changes**. You can optionally enable a sound with each reminder, a gentle pulse in the last 10 seconds, and dimming the game screen when time is up.
 
-Warnings appear at half-time and near the end. Once a session expires or is finished early, a new one requires **Allow next session** in Parent settings or the next local day. Remaining daily and weekly limits still apply. The week begins on Monday.
+Warnings appear at half-time and near the end. Once a session expires or is finished early, a new one requires **Allow another session** in Settings or the next local day. Remaining daily and weekly limits still apply. The week begins on Monday.
 
 The notice does not lock the entire computer. Other applications remain usable; when an approved game returns to the foreground, the configured restriction applies again while its hold or budget limit remains. Warn only does not stop play.
 
 ## Track activity without restrictions
 
-For personal use, open Parent settings, turn off **Enforce limits**, leave **Track entertainment** enabled, and save. Windows Timer records recognized foreground entertainment activity independently of the session timer.
+For personal use, open Settings, turn off **Turn on time limits**, leave **Keep activity statistics** enabled, and press **Save changes**. Windows Timer records recognized foreground entertainment activity independently of the session timer.
 
-Minecraft Java/Bedrock, Roblox, Battlefield 2142, Steam installations and explicitly approved games can be recognized. For custom builds, use **Add custom build folder (statistics)** to group binaries in a dedicated directory. These folder rules do not authorize process termination.
+Minecraft Java/Bedrock, Roblox, Battlefield 2142, Steam installations and explicitly approved games can be recognized. For custom builds, use **Add folder** under Game build folders to group binaries in a dedicated directory. These folder rules do not authorize process termination.
 
 YouTube tracking is optional and estimated from the active browser window title. It cannot reliably distinguish paused video from playback. Video titles, URLs and browsing history are not saved. YouTube can optionally share the controlled time budget; only warnings are applied to the browser.
 
@@ -52,7 +52,7 @@ Version 0.0.1 used an optional GitHub token. The repository is now public; if an
 
 ## Uninstall
 
-Disable **Start with Windows**, save, and exit through Parent access. Delete the executable folder. To also remove all stored settings, PIN, statistics and staged updates, delete `%LOCALAPPDATA%\WindowsTimer` (this is irreversible; back it up first if needed). If you configured the old release with a GitHub token, remove its `WindowsTimer.GitHubReleaseRead` entry from Windows Credential Manager.
+Turn off **Start Windows Timer when Windows starts**, save, and press **Quit Windows Timer** in Settings. Delete the executable folder. To also remove all stored settings, PIN, statistics and staged updates, delete `%LOCALAPPDATA%\WindowsTimer` (this is irreversible; back it up first if needed). If you configured the old release with a GitHub token, remove its `WindowsTimer.GitHubReleaseRead` entry from Windows Credential Manager.
 
 ## Important limits
 

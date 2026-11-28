@@ -28,8 +28,9 @@ internal static class Program
         {
             Updater.Cleanup();
             var app=new Application();
-            app.DispatcherUnhandledException+=(_,e)=>{Log(e.Exception);e.Handled=true;};
-            var dashboard=new Dashboard();
+            Dashboard? dashboard=null;
+            app.DispatcherUnhandledException+=(_,e)=>{Log(e.Exception);e.Handled=true;dashboard?.ShowProblem("Something went wrong, but Windows Timer kept running. Details are in errors.log.");};
+            dashboard=new Dashboard();
             var registration=System.Threading.ThreadPool.RegisterWaitForSingleObject(activate,(_,_)=>{
                 if(!app.Dispatcher.HasShutdownStarted)app.Dispatcher.BeginInvoke(new Action(dashboard.ShowDashboard));
             },null,System.Threading.Timeout.Infinite,false);
@@ -67,7 +68,7 @@ internal sealed partial class Dashboard : Window
     private readonly TextBox daily=new(), weekly=new(), duration=new();
     private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
     private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
-    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"}, fullEnd=new(){Content="Full-screen end notice"}, trackActivity=new(){Content="Track entertainment"}, enforceLimits=new(){Content="Enforce limits"}, trackYouTube=new(){Content="Track YouTube (estimated)"}, youtubeBudget=new(){Content="YouTube shares budget"};
+    private readonly CheckBox sound=new(){Content="Play a sound with each reminder"}, pulse=new(){Content="Gently pulse the last 10 seconds"}, auto=new(){Content="Start a session by itself when an approved game opens"}, login=new(){Content="Start Windows Timer when Windows starts"}, autoUpdate=new(){Content="Install updates automatically"}, fullEnd=new(){Content="Dim the game screen when time is up"}, trackActivity=new(){Content="Keep activity statistics"}, enforceLimits=new(){Content="Turn on time limits"}, trackYouTube=new(){Content="Include YouTube (estimated)"}, youtubeBudget=new(){Content="YouTube uses the same play time"};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly Overlay overlay=new();
     private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
@@ -96,6 +97,9 @@ internal sealed partial class Dashboard : Window
     private ActivityFolder[] steamFolders=Array.Empty<ActivityFolder>();
     private bool scanningSteam;
     private TimeSpan nextSteamScan;
+    private int tickFailures;
+    private TimeSpan lastTickFailure, lastTickLog;
+    private string? lastTickError;
 
     internal Dashboard(StateStore? testStore=null,bool smoke=false)
     {
@@ -115,11 +119,20 @@ internal sealed partial class Dashboard : Window
         else status.Text="Monitoring is running.";
         Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
         timer.Tick+=(_,_)=>{
-            try{Tick();}
+            try
+            {
+                Tick();
+                // Report recovery only after a quiet spell, so an error that repeats every tick does not flicker.
+                if(tickFailures>0&&Native.Now()-lastTickFailure>TimeSpan.FromSeconds(10)){tickFailures=0;lastTickError=null;status.Text="Monitoring is running again.";}
+            }
             catch(Exception e)
             {
-                Program.Log(e);wasCharging=false;overtimeActive=false;previousActivity=null;cachedPid=0;cachedRule=null;
-                status.Text="Monitoring error; retrying. See errors.log.";
+                var now=Native.Now();tickFailures++;lastTickFailure=now;
+                // The same error repeats four times a second; log it once a minute so errors.log keeps older entries.
+                var key=e.GetType().FullName+": "+e.Message;
+                if(key!=lastTickError||now-lastTickLog>=TimeSpan.FromMinutes(1)){Program.Log(e);lastTickError=key;lastTickLog=now;}
+                wasCharging=false;overtimeActive=false;previousActivity=null;cachedPid=0;cachedRule=null;
+                if(tickFailures==1)ShowProblem("Monitoring hit an error and keeps retrying. Details are in errors.log.");
                 overlay.Hide();
             }
         };if(!smokeMode)timer.Start();
@@ -127,8 +140,8 @@ internal sealed partial class Dashboard : Window
     internal void ShowDashboard(){Show();WindowState=WindowState.Normal;Activate();}
     private bool Save(bool refreshBackup=false)
     {
-        try {store.Save(state,refreshBackup);saveFailed=false;lastSaved=Native.Now();return true;}
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException){saveFailed=true;status.Text="Storage failure: "+e.Message+". Session cannot safely continue.";overlay.Hide();return false;}
+        try {store.Save(state,refreshBackup);if(saveFailed)status.Text="Saving works again.";saveFailed=false;lastSaved=Native.Now();return true;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){saveFailed=true;ShowProblem("Can't save progress: "+e.Message+" The session can't safely continue until saving works again.");overlay.Hide();return false;}
     }
     private bool Authorized()=>parentUnlocked && Native.Now()<authUntil;
     private void LockParent(){authEpoch++;parentUnlocked=false;UpdateParentView();SyncSettings();}
@@ -348,7 +361,7 @@ internal sealed partial class Dashboard : Window
             state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
         }
         previousActivity=activity;
-        activityNow.Text=activity==null?"No entertainment in foreground":activity.Category+" · "+activity.Name;
+        activityNow.Text=activity==null?"Right now: no game or video on screen.":"Right now: "+activity.Name+" ("+activity.Category+")";
         if(activityDirty&&now-lastSaved>=TimeSpan.FromSeconds(10)){if(Save())activityDirty=false;RefreshBudget();}
         if(state.AutoUpdate&&activity==null&&state.Active==null&&!checkingUpdate&&now>=nextUpdateCheck)CheckUpdates(false);
         if(!state.EnforceLimits){overlay.Hide();wasCharging=false;overtimeActive=false;UpdateSessionView();return;}
@@ -428,7 +441,7 @@ internal sealed partial class Dashboard : Window
             Warning.TenMinutes=>"Plan your last match",Warning.Half=>"Half of your session remains",_=>""
         };
         if(warning!=""){Notify(warning);transient=warning;transientUntil=now+TimeSpan.FromSeconds(5);}
-        sessionDetail.Text=a.Paused?"Paused by parent":charging?"Counting play time · "+gameName:"Waiting for an approved game";
+        sessionDetail.Text=a.Paused?"A parent paused this session.":charging?"Playing "+gameName+". Play time is counting.":"Time counts only while an approved game is on screen.";
         var stage=SessionRules.Stage(left);bool edge=stage!=OverlayStage.None;
         if(charging&&(edge||now<transientUntil))overlay.Render(Native.ScreenFor(hwnd),edge?Format(left)+(left<=60?" · Save progress":" · Finish your match"):transient,edge,stage is OverlayStage.Red or OverlayStage.Final,state.Pulse&&stage==OverlayStage.Final,now);
         else overlay.Hide();
@@ -523,5 +536,5 @@ internal sealed partial class Dashboard : Window
         UpdateActivityView(dayStats,weekStats);
         UpdateBudgetView();
     }
-    private static string Format(double sec){var n=(long)Math.Ceiling(Math.Max(0,sec));return $"{n/60:00}:{n%60:00}";}
+    private static string Format(double sec){var n=(long)Math.Ceiling(Math.Max(0,sec));return n>=3600?$"{n/3600}:{n%3600/60:00}:{n%60:00}":$"{n/60:00}:{n%60:00}";}
 }

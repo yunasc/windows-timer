@@ -23,4 +23,4 @@ WPF/.NET 10; separate pure clock; separate Windows adapter; overlay layered topm
 - Reduced motion static mode, sound off, high contrast, readable countdown; observe actual family use and adjust warning wording/timing without increasing pressure.
 
 ## Desktop UI
-Compact light Windows desktop layout, four pages (Timer, Activity, Games, Settings), native window chrome, neutral surfaces and a single blue accent. PIN-gated management, separate timer and budget, searchable game discovery, styled dialogs. No webview or external UI framework.
+Light Windows desktop layout with a left sidebar for four pages (Timer, Activity, Games, Settings) and parent access, native window chrome, neutral surfaces and a single blue accent. Wording is plain language; durations read as "1 h 05 min", the live countdown as a clock. Stored setting values are unchanged and only their on-screen labels are friendly. Problems (monitoring errors, failed saves) turn the status line red and show one tray notice per run. PIN-gated management, separate timer and budget, searchable game discovery, styled dialogs. No webview or external UI framework.
