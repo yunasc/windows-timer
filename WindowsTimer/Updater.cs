@@ -3,10 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -14,57 +11,16 @@ namespace WindowsTimer;
 
 internal static class Updater
 {
-    private const string PrivateApi="https://api.github.com/repos/yunasc/windows-timer";
-    private const string PublicApi="https://api.github.com/repos/yunasc/windows-timer-releases";
-    private const string Credential="WindowsTimer.GitHubReleaseRead";
+    private const string Api="https://api.github.com/repos/yunasc/windows-timer";
     private static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","updates");
     internal static Version CurrentVersion=>typeof(Updater).Assembly.GetName().Version??new Version(0,0,0,0);
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-    private struct Cred
-    {
-        public uint Flags,Type;
-        public string? TargetName,Comment;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
-        public uint CredentialBlobSize;
-        public IntPtr CredentialBlob;
-        public uint Persist,AttributeCount;
-        public IntPtr Attributes;
-        public string? TargetAlias,UserName;
-    }
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool CredWrite(ref Cred c,uint flags);
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool CredRead(string target,uint type,uint flags,out IntPtr c);
-    [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] private static extern bool CredDelete(string target,uint type,uint flags);
-    [DllImport("advapi32.dll")] private static extern void CredFree(IntPtr p);
-    internal static void SaveToken(string token)
-    {
-        if(string.IsNullOrWhiteSpace(token)){CredDelete(Credential,1,0);return;}
-        var bytes=Encoding.Unicode.GetBytes(token.Trim());var ptr=Marshal.AllocHGlobal(bytes.Length);
-        try
-        {
-            Marshal.Copy(bytes,0,ptr,bytes.Length);
-            var c=new Cred{Type=1,TargetName=Credential,CredentialBlob=ptr,CredentialBlobSize=(uint)bytes.Length,Persist=2,UserName="GitHub"};
-            if(!CredWrite(ref c,0))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-        }
-        finally{for(int i=0;i<bytes.Length;i++)Marshal.WriteByte(ptr,i,0);Array.Clear(bytes);Marshal.FreeHGlobal(ptr);}
-    }
-    private static string? Token()
-    {
-        if(!CredRead(Credential,1,0,out var ptr))return null;
-        try{var c=Marshal.PtrToStructure<Cred>(ptr);return Marshal.PtrToStringUni(c.CredentialBlob,(int)c.CredentialBlobSize/2);}
-        finally{CredFree(ptr);}
-    }
     internal static async Task<(string Path,string Hash)?> DownloadAsync()
     {
         if(!string.IsNullOrEmpty(typeof(Updater).Assembly.Location))throw new InvalidOperationException("Updates require the published single-file WindowsTimer.exe.");
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=true}){Timeout=TimeSpan.FromMinutes(5)};
         http.DefaultRequestHeaders.UserAgent.ParseAdd("WindowsTimer/"+CurrentVersion);
-        string api=PublicApi;
-        using var publicMeta=await http.GetAsync(PublicApi+"/releases/latest");
-        var token=publicMeta.StatusCode==System.Net.HttpStatusCode.NotFound?Token():null;
-        if(!string.IsNullOrEmpty(token)){api=PrivateApi;http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);}
-        using var privateMeta=api==PrivateApi?await http.GetAsync(PrivateApi+"/releases/latest"):null;
-        var meta=privateMeta??publicMeta;
-        if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("Public update channel is not published yet.");
+        using var meta=await http.GetAsync(Api+"/releases/latest");
+        if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("No public release available yet.");
         meta.EnsureSuccessStatusCode();
         using var doc=JsonDocument.Parse(await meta.Content.ReadAsStringAsync());
         var root=doc.RootElement;
@@ -79,9 +35,8 @@ internal static class Updater
         Directory.CreateDirectory(Root);
         var staged=Path.Combine(Root,"WindowsTimer-"+version.ToString(3)+".exe");
         var temp=staged+".part";
-        using(var req=new HttpRequestMessage(HttpMethod.Get,api==PublicApi?"https://github.com/yunasc/windows-timer-releases/releases/download/v"+version.ToString(3)+"/WindowsTimer.exe":PrivateApi+"/releases/assets/"+asset.GetProperty("id").GetInt64()))
+        using(var req=new HttpRequestMessage(HttpMethod.Get,"https://github.com/yunasc/windows-timer/releases/download/v"+version.ToString(3)+"/WindowsTimer.exe"))
         {
-            req.Headers.Accept.ParseAdd("application/octet-stream");
             using var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();
             await using var src=await response.Content.ReadAsStreamAsync();
             await using var dst=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None);
