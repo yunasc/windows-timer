@@ -45,6 +45,14 @@ internal static class Updater
         using var stream=File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).Equals(hash,StringComparison.OrdinalIgnoreCase);
     }
+    internal static void ReplaceVerified(string target,string stage,string hash)
+    {
+        if(!Verify(stage,hash))throw new InvalidDataException("Staged checksum mismatch.");
+        var next=target+".new";
+        File.Copy(stage,next,true);
+        if(!Verify(next,hash))throw new InvalidDataException("Staged copy mismatch.");
+        File.Replace(next,target,target+".backup",true);
+    }
     internal static void Apply(string staged,string hash)
     {
         var current=Environment.ProcessPath??throw new InvalidOperationException("Executable path unavailable.");
@@ -71,10 +79,8 @@ internal static class Updater
                !Verify(stage,hash))throw new InvalidDataException("Invalid update location or digest.");
             try{using var old=Process.GetProcessById(pid);if(!old.WaitForExit(30000))throw new TimeoutException("App did not exit.");}
             catch(ArgumentException){}
-            var next=target+".new";backup=target+".backup";
-            File.Copy(stage,next,true);
-            if(!Verify(next,hash))throw new InvalidDataException("Staged copy mismatch.");
-            File.Replace(next,target,backup,true);replaced=true;
+            backup=target+".backup";
+            ReplaceVerified(target,stage,hash);replaced=true;
             _=Process.Start(new ProcessStartInfo(target){UseShellExecute=false})??throw new InvalidOperationException("Unable to restart.");
             // Keep previous binary for manual rollback; user settings live separately.
         }

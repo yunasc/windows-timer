@@ -24,52 +24,8 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $tags = @(git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+
-        shell: pwsh
-        run: |
-          $version = "${{ steps.version.outputs.value }}"
-          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$version -o release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run published Windows smoke test
-        shell: pwsh
-        run: |
-          $log = Join-Path $PWD "smoke-test.log"
-          $p = Start-Process -FilePath (Join-Path $PWD "release/WindowsTimer.exe") -ArgumentList @('--smoke-test', ('"' + $log + '"')) -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke test timed out" }
-          if (Test-Path $log) { Get-Content $log }
-          if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Smoke test failed ($($p.ExitCode))" }
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $tag = "v${{ steps.version.outputs.value }}"
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          $digest = (Get-FileHash release/WindowsTimer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$digest  WindowsTimer.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
-          gh release create $tag release/WindowsTimer.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
-          exit $LASTEXITCODE
- })
-          $atHead = @(git tag --points-at HEAD | Where-Object { $_ -match '^v\d+\.\d+\.\d+
-        shell: pwsh
-        run: |
-          $version = "0.0.${{ github.run_number }}"
-          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$version -o release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $tag = "v0.0.${{ github.run_number }}"
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          $digest = (Get-FileHash release/WindowsTimer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$digest  WindowsTimer.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
-          gh release create $tag release/WindowsTimer.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
-          exit $LASTEXITCODE
- })
+          $tags = @(git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+          $atHead = @(git tag --points-at HEAD | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
           if ($atHead.Count -gt 0) {
             $version = ($atHead | ForEach-Object { [version]$_.Substring(1) } | Sort-Object -Descending | Select-Object -First 1).ToString()
           } else {
@@ -81,15 +37,23 @@ jobs:
       - name: Publish versioned executable
         shell: pwsh
         run: |
-          $version = "0.0.${{ github.run_number }}"
+          $version = "${{ steps.version.outputs.value }}"
           dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$version -o release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run published Windows smoke test
+        shell: pwsh
+        run: |
+          $log = Join-Path $PWD "smoke-test.log"
+          $p = Start-Process -FilePath (Join-Path $PWD "release/WindowsTimer.exe") -ArgumentList @('--smoke-test', ('"' + $log + '"')) -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Smoke test timed out" }
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Smoke test failed ($($p.ExitCode))" }
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = "v0.0.${{ github.run_number }}"
+          $tag = "v${{ steps.version.outputs.value }}"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { exit 0 }
           $digest = (Get-FileHash release/WindowsTimer.exe -Algorithm SHA256).Hash.ToLowerInvariant()

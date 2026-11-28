@@ -19,6 +19,7 @@ internal static class Program
     [STAThread] public static void Main(string[] args)
     {
         if(args.Length==2&&args[0]=="--smoke-test"){Environment.ExitCode=WindowsSmoke.Run(args[1]);return;}
+        if(args.Length==1&&args[0]=="--synthetic-game"){WindowsSmoke.RunSyntheticGame();return;}
         if(Updater.TryApply(args))return;
         using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
         if (!first) return;
@@ -386,6 +387,7 @@ internal sealed class Dashboard : Window
     private void Finish(string reason)
     {
         if(state.Active is not {} a)return;
+        if(reason=="Finished early"&&state.EnforceLimits)state.Hold(Today(),a.Action);
         state.History.Add(new(a.Started,DateTimeOffset.Now,a.GamesPlayed.Count==0?a.Game?.Name??"Manual":string.Join(" + ",a.GamesPlayed),a.Mode,a.BudgetSeconds/60,a.UsedSeconds/60,reason));
         state.Active=null;wasCharging=false;suppressedUntilLeave=true;overlay.Hide();Save();Refresh();status.Text=reason;
     }

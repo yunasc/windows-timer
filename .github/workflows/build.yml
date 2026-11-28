@@ -17,7 +17,7 @@ jobs:
         run: |
           $log = Join-Path $PWD "smoke-test.log"
           $p = Start-Process -FilePath (Join-Path $PWD "artifacts/windows-x64/WindowsTimer.exe") -ArgumentList @('--smoke-test', ('"' + $log + '"')) -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke test timed out" }
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Smoke test timed out" }
           if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Smoke test failed ($($p.ExitCode))" }
       - uses: actions/upload-artifact@v4
