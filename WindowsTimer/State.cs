@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace WindowsTimer;
 
-internal sealed record GameRule(string Name, string Path, string? JavaArgument = null)
+internal sealed record GameRule(string Name, string Path, string? JavaArgument = null, string? AppId = null)
 {
     public override string ToString() => Name;
 }

@@ -179,27 +179,27 @@ internal sealed class Dashboard : Window
         if(!Authorized())return;
         status.Text="Scanning installed shortcuts, registry and running windows...";
         GameRule[] candidates;
-        try{candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument)).OrderBy(x=>x.Name).ToArray());}
+        try{candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToArray());}
         catch(Exception ex){status.Text="Discovery failed: "+ex.Message;return;}
         if(!Authorized())return;
         var w=new Window{Title="Game candidates — verify actual game, not launcher",Owner=this,Width=780,Height=520,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var p=new DockPanel{Margin=new Thickness(12)};
-        var list=new ListBox{ItemsSource=candidates.Select(x=>x.Name+"  |  "+x.Path+(x.JavaArgument==null?"":"  |  "+x.JavaArgument)).ToArray()};
+        var list=new ListBox{ItemsSource=candidates.Select(x=>x.Name+"  |  "+(x.AppId??x.Path)+(x.JavaArgument==null?"":"  |  "+x.JavaArgument)).ToArray()};
         var b=new Button{Content="Approve selected candidate",Margin=new Thickness(0,10,0,0)};DockPanel.SetDock(b,Dock.Bottom);p.Children.Add(b);p.Children.Add(list);w.Content=p;b.Click+=(_,_)=>{if(list.SelectedIndex>=0)w.DialogResult=true;};
         if(w.ShowDialog()==true&&Authorized())Approve(candidates[list.SelectedIndex]);
     }
-    private void Browse(){if(!Authorized())return;var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog(this)==true&&Authorized())Approve(new(Path.GetFileNameWithoutExtension(d.FileName),d.FileName));}
+    private void Browse(){if(!Authorized())return;var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog(this)==true&&Authorized())Approve(new(GameDiscovery.DisplayName(d.FileName,""),d.FileName));}
     private void Approve(GameRule candidate)
     {
         var name=PromptText("Display name",candidate.Name);if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
         string? marker=null;
-        if(GameDiscovery.IsJava(candidate.Path))
+        if(candidate.AppId==null&&GameDiscovery.IsJava(candidate.Path))
         {
             marker=PromptText("Java: exact unique main class or JAR argument (no tokens)",candidate.JavaArgument??"");
             if(string.IsNullOrWhiteSpace(marker)||!Authorized())return;
             if(marker.StartsWith("-")||marker.Length<5||!(marker.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||marker.Contains('.'))){status.Text="Choose a distinctive class name or JAR argument.";return;}
         }
-        state.Games.Add(new(name,candidate.Path,marker));cachedPid=0;Save();SyncSettings();
+        state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();
     }
     private void RemoveGame(){if(!Authorized()||games.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
     private static DateOnly Today()=>DateOnly.FromDateTime(DateTime.Now);

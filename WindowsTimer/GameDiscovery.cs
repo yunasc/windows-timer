@@ -13,6 +13,34 @@ internal static class GameDiscovery
     [DllImport("shell32.dll", SetLastError=true)] private static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string command, out int argc);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr p);
 
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] private static extern int GetApplicationUserModelId(IntPtr process,ref uint length,System.Text.StringBuilder? id);
+    internal static string? AppId(int pid)
+    {
+        var handle=OpenProcess(0x1000,false,(uint)pid);
+        if(handle==IntPtr.Zero)return null;
+        try
+        {
+            uint len=0;
+            if(GetApplicationUserModelId(handle,ref len,null)!=122||len==0||len>4096)return null;
+            var id=new System.Text.StringBuilder((int)len);
+            return GetApplicationUserModelId(handle,ref len,id)==0?id.ToString():null;
+        }
+        finally{CloseHandle(handle);}
+    }
+    internal static string DisplayName(string path,string title)
+    {
+        if(title.Contains("Minecraft",StringComparison.OrdinalIgnoreCase))return "Minecraft";
+        if(title.Contains("Roblox",StringComparison.OrdinalIgnoreCase))return "Roblox";
+        if(!string.IsNullOrWhiteSpace(title))return title;
+        try
+        {
+            var v=FileVersionInfo.GetVersionInfo(path);
+            return new[]{v.ProductName,v.FileDescription,Path.GetFileNameWithoutExtension(path)}.FirstOrDefault(x=>!string.IsNullOrWhiteSpace(x))??path;
+        }
+        catch(Exception ex) when(ex is IOException or ArgumentException or System.ComponentModel.Win32Exception){return Path.GetFileNameWithoutExtension(path);}
+    }
     internal static bool IsJava(string path) => new[] { "java.exe", "javaw.exe" }.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
     internal static string[] Arguments(int pid)
     {
@@ -48,6 +76,7 @@ internal static class GameDiscovery
         {
             using var self = Process.GetCurrentProcess();
             if (p.Id == self.Id || p.SessionId != self.SessionId) return false;
+            if(!string.IsNullOrEmpty(rule.AppId))return string.Equals(AppId(p.Id),rule.AppId,StringComparison.OrdinalIgnoreCase);
             var path = p.MainModule?.FileName;
             if (path == null) return false;
             if (rule.JavaArgument == null) return !IsJava(path) && Native.Matches(path,rule.Path);
@@ -68,7 +97,7 @@ internal static class GameDiscovery
                     var path = p.MainModule?.FileName;
                     if (path != null)
                     {
-                        string title=string.IsNullOrWhiteSpace(p.MainWindowTitle)?p.ProcessName:p.MainWindowTitle;
+                        string title=DisplayName(path,p.MainWindowTitle);
                         string? marker=null;
                         if(IsJava(path))
                         {
@@ -77,13 +106,13 @@ internal static class GameDiscovery
                             int jar=Array.IndexOf(args,"-jar");
                             if(marker==null&&jar>=0&&jar+1<args.Length&&args[jar+1].EndsWith(".jar",StringComparison.OrdinalIgnoreCase))marker=args[jar+1];
                         }
-                        list.Add(new GameRule(title,path,marker));
+                        list.Add(new GameRule(title,path,marker,AppId(p.Id)));
                     }
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
             }
         }
-        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument)).OrderBy(x=>x.Name).ToList();
+        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToList();
     }
     internal static List<GameRule> Installed()
     {
@@ -132,7 +161,31 @@ internal static class GameDiscovery
             catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) {}
         }
         AddSteamCandidates(list);
+        AddShellApps(list);
         return list.DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToList();
+    }
+    private static void AddShellApps(List<GameRule> list)
+    {
+        object? shell=null,folder=null,items=null;
+        try
+        {
+            shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
+            folder=((dynamic)shell!).NameSpace("shell:AppsFolder");
+            if(folder==null)return;
+            items=((dynamic)folder).Items();
+            foreach(var item in (dynamic)items!)
+            {
+                try
+                {
+                    string? id=item.ExtendedProperty("System.AppUserModel.ID") as string;
+                    string? name=item.Name as string;
+                    if(!string.IsNullOrWhiteSpace(id)&&id.Contains('!')&&!string.IsNullOrWhiteSpace(name))list.Add(new(name,"",null,id));
+                }
+                finally{Release(item);}
+            }
+        }
+        catch(Exception ex) when(ex is COMException or InvalidOperationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+        finally{Release(items);Release(folder);Release(shell);}
     }
     private static void AddSteamCandidates(List<GameRule> list)
     {
