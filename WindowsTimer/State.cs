@@ -38,6 +38,7 @@ internal sealed class AppState
     public bool Sound { get; set; } = true;
     public bool AutoStart { get; set; } = true;
     public bool LaunchAtLogin { get; set; }
+    public bool AutoUpdate { get; set; } = true;
     public Dictionary<string, double> OvertimeDays { get; set; } = new();
     public List<GameRule> Games { get; set; } = new();
     public Dictionary<string, double> Days { get; set; } = new();

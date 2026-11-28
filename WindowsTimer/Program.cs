@@ -16,8 +16,9 @@ namespace WindowsTimer;
 
 internal static class Program
 {
-    [STAThread] public static void Main()
+    [STAThread] public static void Main(string[] args)
     {
+        if(Updater.TryApply(args))return;
         using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
         if (!first) return;
         try { new Application().Run(new Dashboard()); }
@@ -42,7 +43,7 @@ internal sealed class Dashboard : Window
     private readonly TextBox daily=new(), weekly=new(), duration=new();
     private readonly ComboBox mode=new(){ItemsSource=new[]{"Foreground game time","Manual timer"}};
     private readonly ComboBox action=new(){ItemsSource=new[]{"Warn only","Minimize","Close","Force terminate"}};
-    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"};
+    private readonly CheckBox sound=new(){Content="Sound"}, pulse=new(){Content="Gentle pulse"}, auto=new(){Content="Auto-start approved games"}, login=new(){Content="Start with Windows"}, autoUpdate=new(){Content="Automatic updates"};
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     private readonly Overlay overlay=new();
     private readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="Windows Timer",Visible=true};
@@ -58,6 +59,8 @@ internal sealed class Dashboard : Window
     private IntPtr blockedWindow;
     private TimeSpan lastBudgetRefresh;
     private bool overtimeActive;
+    private bool checkingUpdate;
+    private TimeSpan nextUpdateCheck;
     private bool suppressedUntilLeave;
 
     internal Dashboard()
@@ -79,10 +82,11 @@ internal sealed class Dashboard : Window
         parentPanel.Children.Add(Heading("Parent settings"));
         parentPanel.Children.Add(Row(new TextBlock{Text="Daily min"},daily,new TextBlock{Text="Weekly min"},weekly,new TextBlock{Text="Session min"},duration));
         foreach(var t in new[]{daily,weekly,duration}) t.Width=65;
-        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login));
+        parentPanel.Children.Add(Row(mode,action,sound,pulse,auto,login,autoUpdate));
         parentPanel.Children.Add(Row(Button("Save settings",SaveSettings),Button("Change PIN",ChangePin),Button("Lock parent access",LockParent)));
         parentPanel.Children.Add(Row(Button("Discover games",Discover),Button("Browse executable",Browse),Button("Remove selected game",RemoveGame)));
         parentPanel.Children.Add(Row(Button("Pause / resume",TogglePause),Button("+5 min (within budget)",Extend),Button("Minimize game",()=>GameAction("Minimize")),Button("Close game",()=>GameAction("Close")),Button("Force terminate",()=>GameAction("Force terminate")),Button("Exit app",Exit)));
+        parentPanel.Children.Add(Row(Button("Configure GitHub update token",ConfigureToken),Button("Check for updates",()=>CheckUpdates(true)),new TextBlock{Text="Version "+Updater.CurrentVersion.ToString(3)}));;
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Open timer",null,(_,_)=>Dispatcher.Invoke(ShowDashboard));
         menu.Items.Add("Exit (parent)",null,(_,_)=>Dispatcher.Invoke(Exit));
@@ -146,7 +150,7 @@ internal sealed class Dashboard : Window
     private void SyncSettings()
     {
         daily.Text=state.DailyMinutes.ToString();weekly.Text=state.WeeklyMinutes.ToString();duration.Text=state.SessionMinutes.ToString();
-        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;
+        mode.SelectedItem=state.Mode;action.SelectedItem=state.Action;sound.IsChecked=state.Sound;pulse.IsChecked=state.Pulse;auto.IsChecked=state.AutoStart;login.IsChecked=state.LaunchAtLogin;autoUpdate.IsChecked=state.AutoUpdate;
         var selected=games.SelectedItem as GameRule;games.ItemsSource=state.Games.ToArray();games.SelectedItem=selected??state.Games.FirstOrDefault();
         if(games.SelectedIndex<0&&state.Games.Count>0)games.SelectedIndex=0;
     }
@@ -157,7 +161,7 @@ internal sealed class Dashboard : Window
         if((string)action.SelectedItem=="Force terminate"&&MessageBox.Show(this,"Force termination can lose progress. Enable?","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
         if(!Authorized())return;
         state.DailyMinutes=d;state.WeeklyMinutes=w;state.SessionMinutes=s;state.Mode=(string)mode.SelectedItem;state.Action=(string)action.SelectedItem;
-        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;
+        state.Pulse=pulse.IsChecked==true;state.Sound=sound.IsChecked==true;state.AutoStart=auto.IsChecked==true;state.AutoUpdate=autoUpdate.IsChecked==true;
         try
         {
             using var k=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -228,6 +232,7 @@ internal sealed class Dashboard : Window
     {
         var now=Native.Now();var wall=DateTimeOffset.UtcNow;double delta=Math.Max(0,(now-lastTick).TotalSeconds);var priorWall=lastWall;lastTick=now;lastWall=wall;
         if(parentUnlocked&&(!Authorized()||locked))LockParent();
+        if(state.AutoUpdate&&!locked&&state.Active==null&&!checkingUpdate&&now>=nextUpdateCheck)CheckUpdates(false);
         if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;return;}
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;overlay.Hide();return;}
         var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
@@ -314,6 +319,36 @@ internal sealed class Dashboard : Window
     private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
     private void TogglePause(){if(!Authorized()||state.Active is not {} a)return;a.Paused=!a.Paused;wasCharging=false;lastTick=Native.Now();Save();}
     private void GameAction(string what){if(!Authorized())return;var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;if(Authorized())status.Text=GameDiscovery.Act(g,what);}
+    private void ConfigureToken()
+    {
+        if(!Authorized())return;
+        var w=new Window{Title="GitHub fine-grained read-only token",Owner=this,Width=480,Height=180,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var panel=new StackPanel{Margin=new Thickness(16)};
+        panel.Children.Add(new TextBlock{Text="Contents: Read for windows-timer only. Empty clears token.",TextWrapping=TextWrapping.Wrap});
+        var input=new PasswordBox{Margin=new Thickness(0,8,0,8)};panel.Children.Add(input);
+        var button=new Button{Content="Save",IsDefault=true};panel.Children.Add(button);button.Click+=(_,_)=>w.DialogResult=true;w.Content=panel;
+        if(w.ShowDialog()!=true||!Authorized())return;
+        try{Updater.SaveToken(input.Password);nextUpdateCheck=TimeSpan.Zero;status.Text="Update credentials saved.";}
+        catch(Exception ex){status.Text="Unable to save credential: "+ex.Message;}
+    }
+    private async void CheckUpdates(bool manual)
+    {
+        if(checkingUpdate||(manual&&!Authorized())||state.Active!=null||locked||string.IsNullOrEmpty(state.Hash))return;
+        checkingUpdate=true;nextUpdateCheck=Native.Now()+TimeSpan.FromHours(6);
+        try
+        {
+            var update=await Updater.DownloadAsync();
+            if(update==null){if(manual)status.Text="No newer release.";return;}
+            if(state.Active==null&&!locked&&(manual?Authorized():state.AutoUpdate)&&Save())
+            {
+                Updater.Apply(update.Value.Path,update.Value.Hash);
+                allowExit=true;Close();
+            }
+            else status.Text="Update staged; it will be checked again when idle.";
+        }
+        catch(Exception ex){if(manual)status.Text="Update unavailable: "+ex.Message;}
+        finally{checkingUpdate=false;}
+    }
     private void Exit(){if(!Authorized()){ShowDashboard();Unlock();}if(!Authorized())return;if(!Save())return;allowExit=true;Close();}
     private void Refresh()
     {
