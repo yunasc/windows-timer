@@ -113,8 +113,10 @@ internal static class GameDiscovery
     {
         if(!string.IsNullOrEmpty(rule.AppId))return string.Equals(appId,rule.AppId,StringComparison.OrdinalIgnoreCase);
         if(rule.JavaArgument==null)return !IsJava(path)&&Native.Matches(path,rule.Path);
-        return IsJava(path)&&args!=null&&args.Contains(rule.JavaArgument,StringComparer.Ordinal);
+        if(!IsJava(path)||args==null)return false;
+        return MinecraftJava.CoversAnyClient(rule.JavaArgument)?MinecraftJava.IsClient(args):args.Contains(rule.JavaArgument,StringComparer.Ordinal);
     }
+    internal static readonly GameRule MinecraftRule=new(MinecraftJava.DisplayName,"",MinecraftJava.AnyClient);
     internal static List<GameRule> Running()
     {
         var list = new List<GameRule>();
@@ -133,7 +135,8 @@ internal static class GameDiscovery
                         if(IsJava(path))
                         {
                             var args=Arguments(p.Id);
-                            marker=args.FirstOrDefault(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient");
+                            // One entry for Minecraft Java, whichever launcher or Java runtime started it.
+                            if(MinecraftJava.IsClient(args)){list.Add(MinecraftRule);continue;}
                             int jar=Array.IndexOf(args,"-jar");
                             if(marker==null&&jar>=0&&jar+1<args.Length&&args[jar+1].EndsWith(".jar",StringComparison.OrdinalIgnoreCase))marker=args[jar+1];
                         }

@@ -279,7 +279,7 @@ internal sealed partial class Dashboard
     }
     private void RefreshGameDetails()
     {
-        if(approvedGames.SelectedItem is GameRule rule)gameDetails.Text=rule.Name+"\n"+(rule.AppId??rule.Path)+(rule.JavaArgument==null?"":"\n"+rule.JavaArgument);
+        if(approvedGames.SelectedItem is GameRule rule)gameDetails.Text=rule.Name+"\n"+Identity(rule);
         else gameDetails.Text="No game selected.";
     }
     private void SetPill(string text,Brush ink,Brush back){sessionLabel.Text=text;sessionLabel.Foreground=ink;statePill.Background=back;}

@@ -120,3 +120,15 @@ string channelMetadata=System.Text.Json.JsonSerializer.Serialize(new{tag_name="v
 Check(ReleaseInfo.Parse(channelMetadata,new Version(0,0,8,0))?.Size==90_000_000L,"standalone update stays standalone");
 Check(ReleaseInfo.Parse(channelMetadata,new Version(0,0,8,0),"WindowsTimer-lite.exe")?.Size==200_000L,"lite update selects exact asset");
 try{ReleaseInfo.Parse(metadata("v0.0.9",goodHash,100),new Version(0,0,8,0),"WindowsTimer-lite.exe");throw new Exception("missing lite asset must not fall back");}catch(System.IO.InvalidDataException){Check(true,"missing lite asset rejected");}
+
+// Minecraft Java is recognized from the game's own entry point, whichever launcher started it.
+string[] Launch(string main,params string[] rest)=>new[]{"-Xmx2G","-cp","libraries.jar",main}.Concat(rest).ToArray();
+Check(WindowsTimer.MinecraftJava.IsClient(Launch("net.minecraft.client.main.Main","--username","Player","--version","1.21.1")),"vanilla Minecraft client");
+Check(WindowsTimer.MinecraftJava.IsClient(Launch("cpw.mods.bootstraplauncher.BootstrapLauncher","--launchTarget","forgeclient")),"Forge client from TLauncher");
+Check(WindowsTimer.MinecraftJava.IsClient(Launch("net.minecraft.launchwrapper.Launch","--tweakClass","optifine.OptiFineTweaker")),"OptiFine client");
+Check(WindowsTimer.MinecraftJava.IsClient(Launch("org.quiltmc.loader.impl.launch.knot.KnotClient")),"Quilt client");
+Check(!WindowsTimer.MinecraftJava.IsClient(new[]{"-jar","C:\\Games\\TLauncher\\TLauncher.jar"}),"TLauncher itself is not the game");
+Check(!WindowsTimer.MinecraftJava.IsClient(Launch("cpw.mods.bootstraplauncher.BootstrapLauncher","--launchTarget","forgeserver")),"Forge server is not play");
+Check(!WindowsTimer.MinecraftJava.IsClient(Launch("net.minecraft.launchwrapper.Launch","nogui")),"server with nogui is not play");
+Check(!WindowsTimer.MinecraftJava.IsClient(new[]{"-cp","app.jar","com.jetbrains.Main"})&&!WindowsTimer.MinecraftJava.IsClient(null),"unrelated Java is not Minecraft");
+Check(WindowsTimer.MinecraftJava.CoversAnyClient("net.minecraft.client.main.Main")&&WindowsTimer.MinecraftJava.CoversAnyClient(WindowsTimer.MinecraftJava.AnyClient)&&!WindowsTimer.MinecraftJava.CoversAnyClient("TLauncher.jar"),"old Minecraft rules cover every launcher");
