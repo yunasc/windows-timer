@@ -127,8 +127,15 @@ internal sealed class StateStore
     internal StateStore(string? file=null){path=file??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","state.json");}
     public AppState Load()
     {
-        if(!File.Exists(path)&&!File.Exists(path+".bak"))return new();
-        try{return Read(path);}
+        try
+        {
+            var primary=Read(path);
+            // Upgrade existing installs to backup protection even before the next checkpoint.
+            if(!File.Exists(path+".bak"))
+                try{WriteTemp(primary,path+".bak.tmp");File.Move(path+".bak.tmp",path+".bak",true);}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            return primary;
+        }
         catch(Exception primary) when(primary is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
         {
             try
@@ -140,9 +147,13 @@ internal sealed class StateStore
                 return recovered;
             }
             catch(Exception backup) when(backup is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidDataException)
-            {throw new InvalidDataException("Neither state.json nor its backup is readable. Restore a valid backup; PIN will not be reset.",new AggregateException(primary,backup));}
+            {
+                if(Missing(primary)&&Missing(backup))return new();
+                throw new InvalidDataException("Neither state.json nor its backup is readable. Restore a valid backup; PIN will not be reset.",new AggregateException(primary,backup));
+            }
         }
     }
+    private static bool Missing(Exception e)=>e is FileNotFoundException or DirectoryNotFoundException;
     private static AppState Read(string file)
     {
         var json=File.ReadAllText(file);

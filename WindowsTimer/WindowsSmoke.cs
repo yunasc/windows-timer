@@ -65,7 +65,7 @@ internal static class WindowsSmoke
             {
                 var gameWindow=WaitWindow(game);var unrelatedWindow=WaitWindow(unrelated);
                 var rule=new GameRule("Synthetic game",gamePath);
-                Check(Native.Identity(game.Id)?.Path==gamePath,"limited access native image path");
+                Check(string.Equals(Native.Identity(game.Id)?.Path,gamePath,StringComparison.OrdinalIgnoreCase),"limited access native image path");
                 Check(GameDiscovery.Matches(rule,game)&&!GameDiscovery.Matches(rule,unrelated),"exact process identity");
                 Check(GameDiscovery.ActForeground(rule,"Close",unrelatedWindow).StartsWith("Action failed")&&!unrelated.HasExited,"foreground action rejects unrelated window");
                 var sessionStore=new StateStore(Path.Combine(temp,"session.json"));

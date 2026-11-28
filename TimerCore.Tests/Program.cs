@@ -1,19 +1,17 @@
 using WindowsTimer.Core;
 static void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); }
-var c = new SessionClock(TimeSpan.FromMinutes(60));
-Check(c.Advance(TimeSpan.FromMinutes(30), false) == Warning.None && c.Elapsed == TimeSpan.Zero, "inactive does not charge");
-Check(c.Advance(TimeSpan.FromMinutes(30), true) == Warning.Half, "half");
-Check(c.Advance(TimeSpan.FromMinutes(20), true) == Warning.TenMinutes, "ten minutes");
-Check(c.Advance(TimeSpan.FromMinutes(5), true) == Warning.FiveMinutes, "five minutes");
-Check(c.Advance(TimeSpan.FromMinutes(4), true) == Warning.OneMinute, "one minute");
-Check(c.Advance(TimeSpan.FromSeconds(50), true) == Warning.TenSeconds, "ten seconds");
-Check(c.Advance(TimeSpan.FromSeconds(1), true) == Warning.None, "no repeat");
-Check(c.Advance(TimeSpan.FromMinutes(5), true) == Warning.Expired && c.Elapsed == c.Budget, "expiry clamp");
-Check(c.Advance(TimeSpan.FromSeconds(1), true) == Warning.None, "expiry once");
-c.Extend(TimeSpan.FromMinutes(5));
-Check(c.Remaining == TimeSpan.FromMinutes(5), "extension");
-var late = new SessionClock(TimeSpan.FromMinutes(60));
-Check(late.Advance(TimeSpan.FromMinutes(59.9), true) == Warning.TenSeconds, "highest urgency after delayed update");
+// Verify the same session rules used by Dashboard.Tick, not a second clock implementation.
+Check(!SessionRules.ChargeSample(true,false,1,false),"inactive does not charge");
+Check(SessionRules.Crossed(1801,1800,3600)==Warning.Half,"half");
+Check(SessionRules.Crossed(601,600,3600)==Warning.TenMinutes,"ten minutes");
+Check(SessionRules.Crossed(301,300,3600)==Warning.FiveMinutes,"five minutes");
+Check(SessionRules.Crossed(61,60,3600)==Warning.OneMinute,"one minute");
+Check(SessionRules.Crossed(11,10,3600)==Warning.TenSeconds,"ten seconds");
+Check(SessionRules.Crossed(10,9,3600)==Warning.None,"no repeat");
+Check(SessionRules.EffectiveRemaining(60,65,100)==0,"expiry clamp");
+Check(SessionRules.EffectiveRemaining(60,10,20)==20,"remaining respects available budget");
+Check(SessionRules.EffectiveRemaining(3600+300,3600,600)==300,"extension");
+Check(SessionRules.Crossed(3600,9,3600)==Warning.TenSeconds,"highest urgency after delayed update");
 
 // Actual production persistence/budget model lives in TimerCore.
 var state = new WindowsTimer.AppState { DailyMinutes=90, WeeklyMinutes=480 };
@@ -102,8 +100,6 @@ try
 }
 finally{if(System.IO.Directory.Exists(stateDir))System.IO.Directory.Delete(stateDir,true);}
 
-Check(SessionRules.Crossed(1801,1800,3600)==Warning.Half,"production half warning");
-Check(SessionRules.Crossed(601,600,3600)==Warning.TenMinutes,"production ten minute warning");
 Check(SessionRules.Crossed(599,598,3600)==Warning.None,"production warning does not repeat");
 var pinDir=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"WindowsTimer-auth-backup-"+Guid.NewGuid());
 try

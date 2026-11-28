@@ -271,11 +271,26 @@ internal static class GameDiscovery
         catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){return "Action failed: "+ex.Message;}
     }
     // Explicit parent action: restrict candidates by executable name; packaged rules without a path
-    // are scoped to the foreground window rather than scanning every system process.
+    // are handled separately on the explicit parent action worker.
     internal static string Act(GameRule rule,string action)
     {
-        if(!string.IsNullOrEmpty(rule.AppId)&&string.IsNullOrWhiteSpace(rule.Path))return ActForeground(rule,action,Native.GetForegroundWindow());
         int ok=0,failed=0;
+        // A catalog-only packaged rule has no executable name. An explicit parent request
+        // may scan once on a worker; automatic enforcement never takes this path.
+        if(!string.IsNullOrEmpty(rule.AppId)&&string.IsNullOrWhiteSpace(rule.Path))
+        {
+            foreach(var p in Process.GetProcesses())
+            using(p)
+            {
+                try
+                {
+                    if(p.Id==Environment.ProcessId||p.SessionId!=CurrentSession||!string.Equals(AppId(p.Id),rule.AppId,StringComparison.OrdinalIgnoreCase))continue;
+                    if(ActOne(rule,action,p,p.MainWindowHandle,true))ok++;else failed++;
+                }
+                catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){failed++;}
+            }
+            return $"Action requested: {ok}; failed: {failed}.";
+        }
         var names=rule.JavaArgument!=null?new[]{"java","javaw"}:new[]{Path.GetFileNameWithoutExtension(rule.Path)};
         foreach(var name in names)
         {
@@ -283,17 +298,20 @@ internal static class GameDiscovery
             foreach(var p in Process.GetProcessesByName(name))
             using(p)
             {
-                try{if(ActOne(rule,action,p,p.MainWindowHandle))ok++;else failed++;}
+                try{if(ActOne(rule,action,p,p.MainWindowHandle,true))ok++;else failed++;}
                 catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException){failed++;}
             }
         }
         return $"Action requested: {ok}; failed or unmatched: {failed}.";
     }
-    private static bool ActOne(GameRule rule,string action,Process p,IntPtr hwnd)
+    private static bool ActOne(GameRule rule,string action,Process p,IntPtr hwnd,bool manual=false)
     {
         if(p.Id==Environment.ProcessId||p.SessionId!=CurrentSession)return false;
         var identity=Native.Identity(p.Id);
-        if(identity==null||!MatchesIdentity(rule,identity.Value.Path,AppId(p.Id),IsJava(identity.Value.Path)?CachedArguments(p.Id,identity.Value.Created):null))return false;
+        if(identity==null)return false;
+        string[]? args=null;
+        if(IsJava(identity.Value.Path)&&rule.JavaArgument!=null)args=manual?Arguments(p.Id):CachedArguments(p.Id,identity.Value.Created);
+        if(!MatchesIdentity(rule,identity.Value.Path,AppId(p.Id),args))return false;
         if(Native.Identity(p.Id)?.Created!=identity.Value.Created)return false;
         if(action=="Force terminate")return Native.Terminate(p.Id,identity.Value.Created);
         Native.GetWindowThreadProcessId(hwnd,out uint owner);

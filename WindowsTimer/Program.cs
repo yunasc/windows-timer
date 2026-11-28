@@ -22,13 +22,18 @@ internal static class Program
         if(args.Length==1&&args[0]=="--synthetic-game"){WindowsSmoke.RunSyntheticGame();return;}
         if(Updater.TryApply(args))return;
         using var mutex = new System.Threading.Mutex(true, @"Local\WindowsTimer", out bool first);
-        if (!first) return;
+        using var activate=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\WindowsTimer.Activate");
+        if(!first){activate.Set();return;}
         try
         {
             Updater.Cleanup();
             var app=new Application();
             app.DispatcherUnhandledException+=(_,e)=>{Log(e.Exception);e.Handled=true;};
-            app.Run(new Dashboard());
+            var dashboard=new Dashboard();
+            var registration=System.Threading.ThreadPool.RegisterWaitForSingleObject(activate,(_,_)=>{
+                if(!app.Dispatcher.HasShutdownStarted)app.Dispatcher.BeginInvoke(new Action(dashboard.ShowDashboard));
+            },null,System.Threading.Timeout.Infinite,false);
+            try{app.Run(dashboard);}finally{registration.Unregister(null);}
         }
         catch(Exception e){Log(e);MessageBox.Show("Windows Timer cannot start: "+e.Message);}
     }
@@ -152,7 +157,7 @@ internal sealed class Dashboard : Window
         var p=new WrapPanel{Margin=new Thickness(0,8,0,0)};
         foreach(var e in elements){if(e is FrameworkElement f){f.Margin=new Thickness(0,0,8,5);f.VerticalAlignment=VerticalAlignment.Center;}p.Children.Add(e);}return p;
     }
-    private void ShowDashboard(){Show();WindowState=WindowState.Normal;Activate();}
+    internal void ShowDashboard(){Show();WindowState=WindowState.Normal;Activate();}
     private bool Save(bool refreshBackup=false)
     {
         try {store.Save(state,refreshBackup);saveFailed=false;lastSaved=Native.Now();return true;}
@@ -495,7 +500,13 @@ internal sealed class Dashboard : Window
     private void ReleaseHold(){if(!Authorized())return;state.ReleaseHold();suppressedUntilLeave=false;blockedGame=null;endUntil=TimeSpan.Zero;overlay.Hide();Save();Refresh();status.Text=state.Left(Today())>0?"Next session allowed.":"Daily or weekly budget exhausted.";}
     private void Extend(){if(!Authorized()||state.Active is not {} a)return;double extra=Math.Min(300,Math.Max(0,state.Left(Today())-(a.BudgetSeconds-a.UsedSeconds)));a.BudgetSeconds+=extra;Save();status.Text=extra>0?"Extra time added within budget.":"No additional budget.";}
     private void TogglePause(){if(!Authorized()||state.Active is not {} a)return;a.Paused=!a.Paused;wasCharging=false;lastTick=Native.Now();Save();}
-    private void GameAction(string what){if(!Authorized())return;var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;if(Authorized())status.Text=GameDiscovery.Act(g,what);}
+    private async void GameAction(string what)
+    {
+        if(!Authorized())return;
+        var g=state.Active?.Game??games.SelectedItem as GameRule;if(g==null)return;
+        if(what=="Force terminate"&&MessageBox.Show(this,"Unsaved progress may be lost.","Windows Timer",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+        if(Authorized())status.Text=await Task.Run(()=>GameDiscovery.Act(g,what));
+    }
     private async void CheckUpdates(bool manual)
     {
         if(checkingUpdate||(manual&&!Authorized())||state.Active!=null||locked||string.IsNullOrEmpty(state.Hash))return;
