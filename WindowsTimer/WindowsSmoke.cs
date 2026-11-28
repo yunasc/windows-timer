@@ -79,6 +79,18 @@ internal static class WindowsSmoke
                 using var second=Start(gamePath);
                 try{WaitWindow(second);GameDiscovery.Act(rule,"Force terminate");Check(second.WaitForExit(5000)&&!unrelated.HasExited,"force terminate leaves unrelated process alive");}
                 finally{if(!second.HasExited){second.Kill();second.WaitForExit();}}
+                var restartStore=new StateStore(Path.Combine(temp,"restart.json"));
+                var restartState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
+                restartState.SetPin("123456");restartState.Games.Add(rule);
+                restartState.Active=new(){Started=DateTimeOffset.Now,Game=rule,BudgetSeconds=60,UsedSeconds=10,Mode="Foreground game time",Action="Warn only"};
+                restartStore.Save(restartState);
+                Process? running=Start(gamePath);
+                try
+                {
+                    var window=WaitWindow(running);
+                    new Dashboard(restartStore,true).RunRestartSmoke(window,()=>{running!.Kill();running.WaitForExit();running.Dispose();running=Start(gamePath);return WaitWindow(running);},Check);
+                }
+                finally{if(running is {HasExited:false}){running.Kill();running.WaitForExit();}running?.Dispose();}
             }
             finally{foreach(var child in new[]{game,unrelated})if(!child.HasExited){child.Kill();child.WaitForExit();}}
             var updateDir=Path.Combine(temp,"updates");Directory.CreateDirectory(updateDir);

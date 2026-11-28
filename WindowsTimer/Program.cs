@@ -115,7 +115,7 @@ internal sealed partial class Dashboard : Window
         SystemEvents.SessionSwitch+=SessionSwitch;
         lastTick=lastSaved=Native.Now();lastWall=DateTimeOffset.UtcNow;
         SyncSettings(); LockParent(); Refresh();
-        if(state.Active!=null) status.Text="Restored session. Time while the app was closed was not charged.";
+        if(state.Active!=null) status.Text="Picked up the session where it stopped. Time while Windows Timer was closed wasn't counted.";
         else status.Text="Monitoring is running.";
         Loaded+=(_,_)=>{if(string.IsNullOrEmpty(state.Hash)) Unlock();};
         timer.Tick+=(_,_)=>{
@@ -248,39 +248,38 @@ internal sealed partial class Dashboard : Window
     private async void Discover()
     {
         if(!Authorized())return;
-        status.Text="Scanning installed shortcuts, registry and running windows...";
-        GameRule[] candidates;
-        try{candidates=await Task.Run(()=>GameDiscovery.Running().Concat(GameDiscovery.Installed()).DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToArray());}
-        catch(Exception ex){status.Text="Discovery failed: "+ex.Message;return;}
+        var before=status.Text;status.Text="Looking for games on this PC…";
+        GameCandidate[] candidates;
+        try{candidates=await Task.Run(GameDiscovery.Candidates);}
+        catch(Exception ex){status.Text="Couldn't look for games: "+ex.Message;return;}
         if(!Authorized())return;
-        var w=Dialog("Find installed and running games",760,550,true);
-        var panel=new DockPanel{Margin=new Thickness(20)};
-        var header=new StackPanel{Margin=new Thickness(0,0,0,12)};
-        header.Children.Add(Note("Select the game executable, not its launcher. Search by name or path."));
-        var search=new TextBox{Margin=new Thickness(0,10,0,0)};header.Children.Add(search);
-        DockPanel.SetDock(header,Dock.Top);panel.Children.Add(header);
-        var list=new ListBox{DisplayMemberPath="Name",ItemsSource=candidates};
-        var details=Note("Select an application to see its identity.");
-        var foot=new StackPanel{Margin=new Thickness(0,12,0,0)};foot.Children.Add(details);
-        var choose=Button("Add selected game",()=>{if(list.SelectedItem is GameRule)w.DialogResult=true;},true);choose.IsEnabled=false;
-        var cancel=Button("Cancel",()=>w.DialogResult=false);cancel.IsCancel=true;foot.Children.Add(Row(choose,cancel));
-        DockPanel.SetDock(foot,Dock.Bottom);panel.Children.Add(foot);panel.Children.Add(list);w.Content=panel;
-        list.SelectionChanged+=(_,_)=>{var selected=list.SelectedItem as GameRule;choose.IsEnabled=selected!=null;details.Text=selected==null?"Select an application to see its identity.":(selected.AppId??selected.Path)+(selected.JavaArgument==null?"":"\n"+selected.JavaArgument);};
-        search.TextChanged+=(_,_)=>{var q=search.Text.Trim();list.ItemsSource=candidates.Where(x=>x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)||(x.AppId??x.Path).Contains(q,StringComparison.OrdinalIgnoreCase)).ToArray();};
-        if(w.ShowDialog()==true&&Authorized()&&list.SelectedItem is GameRule candidate)Approve(candidate);
+        status.Text=before;
+        var w=Dialog("Add a game",760,600,true);
+        var picker=BuildPicker(candidates,()=>w.DialogResult=true,()=>w.DialogResult=false);
+        w.Content=picker.Root;w.Loaded+=(_,_)=>picker.Search.Focus();
+        if(w.ShowDialog()==true&&Authorized()&&picker.Selected is {} chosen)Approve(chosen.Rule,picker.Name.Text.Trim());
     }
     private void Browse(){if(!Authorized())return;var d=new OpenFileDialog{Filter="Executable (*.exe)|*.exe"};if(d.ShowDialog(this)==true&&Authorized())Approve(new(GameDiscovery.DisplayName(d.FileName,""),d.FileName));}
-    private void Approve(GameRule candidate)
+    internal static string Identity(GameRule rule)=>MinecraftJava.CoversAnyClient(rule.JavaArgument)
+        ?"Minecraft: Java Edition from any launcher (official, TLauncher, Prism, CurseForge and others), with or without mods."
+        :(rule.AppId??rule.Path)+(rule.JavaArgument==null?"":"\n"+rule.JavaArgument);
+    private bool AlreadyApproved(GameRule candidate)=>state.Games.Any(g=>candidate.JavaArgument==MinecraftJava.AnyClient
+        ?MinecraftJava.CoversAnyClient(g.JavaArgument)
+        :g.Path.Equals(candidate.Path,StringComparison.OrdinalIgnoreCase)&&g.AppId==candidate.AppId&&g.JavaArgument==candidate.JavaArgument);
+    private void Approve(GameRule candidate,string? name=null)
     {
-        var name=PromptText("Display name",candidate.Name);if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
-        string? marker=null;
-        if(candidate.AppId==null&&GameDiscovery.IsJava(candidate.Path))
+        bool minecraft=candidate.JavaArgument==MinecraftJava.AnyClient;
+        if(AlreadyApproved(candidate)){status.Text=candidate.Name+" is already on the list.";return;}
+        if(string.IsNullOrWhiteSpace(name))name=PromptText("Name on the timer",candidate.Name);
+        if(string.IsNullOrWhiteSpace(name)||!Authorized())return;
+        string? marker=minecraft?MinecraftJava.AnyClient:null;
+        if(!minecraft&&candidate.AppId==null&&GameDiscovery.IsJava(candidate.Path))
         {
             marker=PromptText("Java: exact unique main class or JAR argument (no tokens)",candidate.JavaArgument??"");
             if(string.IsNullOrWhiteSpace(marker)||!Authorized())return;
             if(marker.StartsWith("-")||marker.Length<5||!(marker.EndsWith(".jar",StringComparison.OrdinalIgnoreCase)||marker.Contains('.'))){status.Text="Choose a distinctive class name or JAR argument.";return;}
         }
-        state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();
+        state.Games.Add(new(name,candidate.Path,marker,candidate.AppId));cachedPid=0;Save();SyncSettings();status.Text=name+" added. Its play time now counts.";
     }
     private void RemoveGame(){if(!Authorized()||approvedGames.SelectedItem is not GameRule g)return;if(state.Active?.Game==g){status.Text="Finish active session first.";return;}state.Games.Remove(g);cachedPid=0;Save();SyncSettings();}
     private async void ScanSteam()
@@ -341,7 +340,7 @@ internal sealed partial class Dashboard : Window
             var args=java?GameDiscovery.CachedArguments((int)pid,identity.Value.Created):null;
             if(java&&args==null)cacheUntil=now+TimeSpan.FromMilliseconds(250);
             cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.MatchesIdentity(g,activityPath,activityAppId,args));
-            minecraftJava=args?.Any(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient")==true;
+            minecraftJava=MinecraftJava.IsClient(args);
         }
         catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){}
         return cachedRule;
@@ -477,6 +476,29 @@ internal sealed partial class Dashboard : Window
             Start(rule);check(state.Active!=null,"next session starts after parent release");
             Finish("Finished early");check(state.Held(Today()),"early finish cannot reset session limit");
             check(store.Load().Held(Today()),"hold really persisted on disk");
+        }
+        finally{allowExit=true;Close();}
+    }
+    // A session that was running when Windows Timer closed must keep counting after it starts again,
+    // and must keep counting when the game itself is closed and opened again.
+    internal void RunRestartSmoke(IntPtr gameWindow,Func<IntPtr> reopenGame,Action<bool,string> check)
+    {
+        if(!smokeMode)throw new InvalidOperationException("Smoke mode required.");
+        try
+        {
+            Show();
+            check(state.Active is {UsedSeconds:10.0,BudgetSeconds:60.0}&&finishButton.Visibility==Visibility.Visible,"restart restores the running session");
+            var now=lastTick;var wall=lastWall;
+            void Sample(IntPtr hwnd){now+=TimeSpan.FromSeconds(1);wall=wall.AddSeconds(1);Tick(now,wall,hwnd);}
+            Sample(gameWindow);Sample(gameWindow);Sample(gameWindow);
+            check(state.Active?.UsedSeconds==12&&sessionLabel.Text=="Playing"&&countdown.Text==Format(48),"countdown continues after restart");
+            check(store.Load().Active?.UsedSeconds>=11,"continued session is saved");
+            var reopened=reopenGame();
+            // While the game is closed nothing is on screen, so nothing is charged.
+            Sample(IntPtr.Zero);
+            check(state.Active?.UsedSeconds==12&&sessionLabel.Text=="Waiting for a game","closed game pauses the countdown");
+            Sample(reopened);Sample(reopened);
+            check(state.Active?.UsedSeconds==13&&sessionLabel.Text=="Playing","countdown continues after the game is reopened");
         }
         finally{allowExit=true;Close();}
     }

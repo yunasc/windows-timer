@@ -279,7 +279,7 @@ internal sealed partial class Dashboard
     }
     private void RefreshGameDetails()
     {
-        if(approvedGames.SelectedItem is GameRule rule)gameDetails.Text=rule.Name+"\n"+(rule.AppId??rule.Path)+(rule.JavaArgument==null?"":"\n"+rule.JavaArgument);
+        if(approvedGames.SelectedItem is GameRule rule)gameDetails.Text=rule.Name+"\n"+Identity(rule);
         else gameDetails.Text="No game selected.";
     }
     private void SetPill(string text,Brush ink,Brush back){sessionLabel.Text=text;sessionLabel.Foreground=ink;statePill.Background=back;}
@@ -356,11 +356,11 @@ internal sealed partial class Dashboard
         var accept=Button(text,()=>w.DialogResult=true,true);accept.IsDefault=true;var cancel=Button("Cancel",()=>w.DialogResult=false);cancel.IsCancel=true;
         var row=Row(accept,cancel);row.HorizontalAlignment=HorizontalAlignment.Right;return row;
     }
-    private void CapturePreview(string? directory,string name)
+    private void CapturePreview(string? directory,string name){UpdateLayout();CaptureElement((FrameworkElement)Content,directory,name);}
+    private static void CaptureElement(FrameworkElement? visual,string? directory,string name)
     {
-        if(directory==null)return;
-        UpdateLayout();
-        var visual=(FrameworkElement)Content;
+        if(directory==null||visual==null)return;
+        visual.UpdateLayout();
         var width=(int)Math.Ceiling(visual.ActualWidth);var height=(int)Math.Ceiling(visual.ActualHeight);
         if(width<=0||height<=0)throw new InvalidOperationException("Empty UI preview.");
         var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
@@ -368,6 +368,85 @@ internal sealed partial class Dashboard
         var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
         System.IO.Directory.CreateDirectory(directory);
         using var output=System.IO.File.Create(System.IO.Path.Combine(directory,name+".png"));encoder.Save(output);
+    }
+    private sealed class Picker
+    {
+        public DockPanel Root=null!;public ListBox List=null!;public TextBox Search=null!,Name=null!;public TextBlock Details=null!;public Button Add=null!;
+        public GameCandidate? Selected;
+    }
+    // The "Add a game" list: grouped rows with a short hint under each name, search, and the name to show on the timer.
+    private Picker BuildPicker(GameCandidate[] all,Action add,Action cancel)
+    {
+        var picker=new Picker();
+        var root=new DockPanel{Margin=new Thickness(24,20,24,20),Background=Canvas};picker.Root=root;
+        var header=Stack(Heading("Which game should count as play time?"),Note("Open the game first and it shows up under Open right now. Pick the game itself, not its launcher."));
+        var search=new TextBox{Margin=new Thickness(0,14,0,0)};picker.Search=search;
+        var searchHint=Label("Search by name",12,Muted);searchHint.Margin=new Thickness(0,12,0,0);
+        header.Children.Add(searchHint);header.Children.Add(search);header.Margin=new Thickness(0,0,0,12);
+        DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+        var list=new ListBox{BorderThickness=new Thickness(1)};picker.List=list;
+        ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+        var name=new TextBox();picker.Name=name;
+        var details=Note("Choose a game from the list.");details.Margin=new Thickness(0,8,0,0);picker.Details=details;
+        var addButton=Button("Add game",()=>{if(picker.Selected!=null&&name.Text.Trim().Length>0)add();},true);addButton.IsEnabled=false;addButton.IsDefault=true;picker.Add=addButton;
+        var cancelButton=Button("Cancel",cancel);cancelButton.IsCancel=true;
+        var actions=Row(addButton,cancelButton);actions.HorizontalAlignment=HorizontalAlignment.Right;
+        var nameCaption=Label("Name on the timer",13,Ink,true);nameCaption.Margin=new Thickness(0,14,0,6);
+        var foot=Stack(details,nameCaption,name,actions);
+        DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);root.Children.Add(list);
+        void Fill(GameCandidate[] shown)
+        {
+            list.Items.Clear();string? group=null;
+            foreach(var c in shown)
+            {
+                if(c.Group!=group)
+                {
+                    group=c.Group;
+                    var head=Label(group.ToUpperInvariant(),11,Muted,true);
+                    list.Items.Add(new ListBoxItem{Content=head,IsEnabled=false,Focusable=false,Padding=new Thickness(10,list.Items.Count==0?6:16,10,4)});
+                }
+                bool approved=AlreadyApproved(c.Rule);
+                var title=Label(c.Rule.Name,14,Ink,true);var hint=Label(approved?"Already on your list":c.Detail,12,Muted);hint.Margin=new Thickness(0,2,0,0);
+                list.Items.Add(new ListBoxItem{Content=Stack(title,hint),Tag=c,IsEnabled=!approved,Opacity=approved?0.6:1});
+            }
+            if(shown.Length==0)list.Items.Add(new ListBoxItem{Content=Note("Nothing found. Try another word, or close this and use Add by file."),IsEnabled=false,Focusable=false});
+        }
+        Fill(all);
+        list.SelectionChanged+=(_,_)=>{
+            picker.Selected=(list.SelectedItem as ListBoxItem)?.Tag as GameCandidate;
+            addButton.IsEnabled=picker.Selected!=null;
+            if(picker.Selected is {} c){name.Text=c.Rule.Name;details.Text=Identity(c.Rule);}
+            else details.Text="Choose a game from the list.";
+        };
+        list.MouseDoubleClick+=(_,_)=>{if(picker.Selected!=null)add();};
+        search.TextChanged+=(_,_)=>Fill(GamePicker.Search(all,search.Text));
+        name.TextChanged+=(_,_)=>addButton.IsEnabled=picker.Selected!=null&&name.Text.Trim().Length>0;
+        return picker;
+    }
+    private void RunPickerSmoke(Action<bool,string> check,string? previewDirectory)
+    {
+        var sample=GamePicker.Arrange(new GameCandidate[]{
+            new(new("Roblox",@"C:\Users\Kid\AppData\Local\Roblox\RobloxPlayerBeta.exe"),GamePicker.OpenNow,"RobloxPlayerBeta.exe"),
+            new(GameDiscovery.MinecraftRule,GamePicker.Games,"Works with TLauncher, the official launcher and any other, with or without mods"),
+            new(new("Terraria",@"C:\Steam\steamapps\common\Terraria\Terraria.exe"),GamePicker.Games,"Steam · Terraria.exe"),
+            new(new("Calculator","",null,"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),GamePicker.Other,"Windows app"),
+        });
+        var w=Dialog("Add a game",760,600,true);
+        var picker=BuildPicker(sample,()=>{},()=>{});w.Content=picker.Root;w.Show();
+        try
+        {
+            check(picker.List.Items.Count==7&&picker.List.Items.OfType<ListBoxItem>().Count(x=>x.Tag==null)==3,"game list is grouped");
+            var minecraft=picker.List.Items.OfType<ListBoxItem>().First(x=>x.Tag is GameCandidate c&&c.Rule==GameDiscovery.MinecraftRule);
+            picker.List.SelectedItem=minecraft;
+            check(picker.Name.Text==MinecraftJava.DisplayName&&picker.Add.IsEnabled&&picker.Details.Text.Contains("TLauncher"),"choosing Minecraft fills the name");
+            picker.Name.Text="Minecraft";check(picker.Add.IsEnabled,"name can be changed before adding");
+            CaptureElement(w.Content as FrameworkElement,previewDirectory,"06-add-game");
+            picker.Search.Text="terra";
+            check(picker.List.Items.OfType<ListBoxItem>().Count(x=>x.Tag!=null)==1&&picker.Selected==null&&!picker.Add.IsEnabled,"search narrows the list");
+            picker.Search.Text="nothing like this";
+            check(picker.List.Items.Count==1&&!picker.Add.IsEnabled,"search with no match says so");
+        }
+        finally{w.Close();}
     }
     private void RunViewSmoke(Action<bool,string> check,string? previewDirectory)
     {
@@ -382,6 +461,7 @@ internal sealed partial class Dashboard
         parentUnlocked=true;authUntil=Native.Now()+TimeSpan.FromMinutes(5);UpdateParentView();
         check(parentPanel.Visibility==Visibility.Visible&&gamesPanel.Visibility==Visibility.Visible,"parent pages unlocked");
         ShowPage(2);CapturePreview(previewDirectory,"04-games");ShowPage(3);CapturePreview(previewDirectory,"05-settings");
+        RunPickerSmoke(check,previewDirectory);
         LockParent();check(parentPanel.Visibility==Visibility.Collapsed&&gamesPanel.Visibility==Visibility.Collapsed,"parent pages relock");
         var before=status.Text;ShowProblem("Test problem");check(statusBar.Background==DangerSoft&&status.Foreground==DangerInk,"problem is highlighted in the status line");
         status.Text=before;check(statusBar.Background==Paper&&status.Foreground==Muted,"status line returns to normal");
