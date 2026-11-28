@@ -32,26 +32,7 @@ jobs:
           $tag = "v0.0.${{ github.run_number }}"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { exit 0 }
-          gh release create $tag release/WindowsTimer.exe --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
-          exit $LASTEXITCODE
-      - name: Mirror executable to public releases repository
-        env:
-          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            Write-Host "Public channel not configured; private release remains available."
-            exit 0
-          }
-          $tag = "v0.0.${{ github.run_number }}"
-          $repo = "yunasc/windows-timer-releases"
-          # Do not publish private commit hashes, source, notes or logs.
           $digest = (Get-FileHash release/WindowsTimer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$digest  WindowsTimer.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
-          gh release view $tag --repo $repo 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Public version already exists; refusing to overwrite immutable version."
-            exit 0
-          }
-          gh release create $tag release/WindowsTimer.exe release/SHA256SUMS.txt --repo $repo --target main --title "Windows Timer $tag" --notes "Windows x64 self-contained binary." --latest
+          gh release create $tag release/WindowsTimer.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
           exit $LASTEXITCODE
