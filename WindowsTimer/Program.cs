@@ -66,6 +66,7 @@ internal sealed class Dashboard : Window
     private bool suppressedUntilLeave;
     private Activity? previousActivity;
     private string? activityPath, activityAppId;
+    private bool minecraftJava;
     private bool activityDirty;
 
     internal Dashboard()
@@ -253,10 +254,11 @@ internal sealed class Dashboard : Window
     private GameRule? MatchForeground(IntPtr hwnd,TimeSpan now)
     {
         Native.GetWindowThreadProcessId(hwnd,out uint pid);
-        if(pid==0){activityPath=null;activityAppId=null;cachedPid=0;return null;}
+        if(pid==0){activityPath=null;activityAppId=null;minecraftJava=false;cachedPid=0;return null;}
         if(cachedPid==(int)pid&&now<cacheUntil)return cachedRule;
-        cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;activityPath=null;activityAppId=null;
-        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));activityAppId=GameDiscovery.AppId(p.Id);activityPath=p.MainModule?.FileName;}
+        cachedPid=(int)pid;cacheUntil=now+TimeSpan.FromSeconds(2);cachedRule=null;activityPath=null;activityAppId=null;minecraftJava=false;
+        try{using var p=Process.GetProcessById((int)pid);cachedRule=state.Games.FirstOrDefault(g=>GameDiscovery.Matches(g,p));activityAppId=GameDiscovery.AppId(p.Id);activityPath=p.MainModule?.FileName;
+            if(activityPath!=null&&GameDiscovery.IsJava(activityPath))minecraftJava=GameDiscovery.Arguments(p.Id).Any(x=>x=="net.minecraft.client.main.Main"||x=="net.fabricmc.loader.impl.launch.knot.KnotClient"||x=="net.fabricmc.loader.launch.knot.KnotClient");}
         catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){}
         return cachedRule;
     }
@@ -268,8 +270,8 @@ internal sealed class Dashboard : Window
         if(saveFailed){if(now-lastSaved>TimeSpan.FromSeconds(5)){lastSaved=now;Save();}wasCharging=false;overtimeActive=false;previousActivity=null;return;}
         if(locked||string.IsNullOrEmpty(state.Hash)){wasCharging=false;overtimeActive=false;previousActivity=null;overlay.Hide();return;}
         var hwnd=Native.GetForegroundWindow();var fg=MatchForeground(hwnd,now);
-        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders,state.TrackYouTube||state.YouTubeBudget);
-        if(state.TrackActivity&&activity!=null&&activity==previousActivity&&delta<=2)
+        var activity=ActivityTracker.Classify(activityPath??"",ActivityTracker.Title(hwnd),activityAppId,fg,state.ActivityFolders,state.TrackYouTube||state.YouTubeBudget,minecraftJava);
+        if(state.TrackActivity&&activity!=null&&(activity.Category!="Video"||state.TrackYouTube)&&activity==previousActivity&&delta<=2)
         {
             state.RecordActivity(Today(),activity.Category,activity.Name,delta);activityDirty=true;
         }

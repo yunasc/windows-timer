@@ -37,3 +37,19 @@ Check(!state.Verify("000000",now)&&state.RetryAfter>now,"PIN backoff");
 Check(!state.Verify("123456",now),"PIN retry blocked");
 Check(state.Verify("123456",now.AddMinutes(6))&&state.FailedAttempts==0,"PIN valid after delay");
 Check(state.Hash!="123456","PIN not plaintext");
+
+// Independent entertainment accounting and classification.
+var folders = new[]{new WindowsTimer.ActivityFolder("Custom engine",System.IO.Path.Combine(System.IO.Path.GetTempPath(),"game-builds"))};
+var custom = System.IO.Path.Combine(folders[0].Path,"debug","engine.exe");
+Check(WindowsTimer.ActivityTracker.Classify(custom,"Test build",null,null,folders,true)?.Name=="Custom engine","custom builds grouped");
+Check(WindowsTimer.ActivityTracker.Classify(folders[0].Path+"-other"+System.IO.Path.DirectorySeparatorChar+"engine.exe","",null,null,folders,true)==null,"folder boundary");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","Minecraft 1.21",null,null,folders,true)?.Name=="Minecraft","Minecraft Java title");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","Custom modpack title",null,null,folders,true,true)?.Name=="Minecraft","Minecraft Java class");
+Check(WindowsTimer.ActivityTracker.Classify("Minecraft.Windows.exe","",null,null,folders,true)?.Name=="Minecraft","Minecraft Bedrock executable");
+Check(WindowsTimer.ActivityTracker.Classify("chrome.exe","Minecraft - YouTube - Google Chrome",null,null,folders,true)?.Category=="Video","YouTube is not Minecraft");
+Check(WindowsTimer.ActivityTracker.Classify("chrome.exe","Minecraft - YouTube",null,null,folders,false)==null,"YouTube opt-out");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","IntelliJ IDEA",null,null,folders,true)==null,"unrelated Java");
+var stats = new WindowsTimer.AppState();
+stats.RecordActivity(monday,"Games","Minecraft",60);
+stats.RecordActivity(monday.AddDays(1),"Video","YouTube",120);
+Check(stats.ActivityBetween(monday,monday.AddDays(6)).Values.Sum()==180&&stats.Used(monday)==0,"passive activity does not spend budget");

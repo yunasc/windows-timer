@@ -18,12 +18,12 @@ internal static class ActivityTracker
         GetWindowText(hwnd,title,title.Capacity);
         return title.ToString();
     }
-    internal static Activity? Classify(string path,string title,string? appId,GameRule? approved,IEnumerable<ActivityFolder> folders,bool youtube)
+    internal static Activity? Classify(string path,string title,string? appId,GameRule? approved,IEnumerable<ActivityFolder> folders,bool youtube,bool minecraftJava=false)
     {
         string exe=Path.GetFileName(path);
         if(approved!=null)return new("Games",approved.Name);
-        bool java=GameDiscovery.IsJava(path);
-        if((java&&title.StartsWith("Minecraft",StringComparison.OrdinalIgnoreCase)&&!title.StartsWith("Minecraft Launcher",StringComparison.OrdinalIgnoreCase))
+        bool java=exe.Equals("java.exe",StringComparison.OrdinalIgnoreCase)||exe.Equals("javaw.exe",StringComparison.OrdinalIgnoreCase);
+        if((java&&(minecraftJava||(title.StartsWith("Minecraft",StringComparison.OrdinalIgnoreCase)&&!title.StartsWith("Minecraft Launcher",StringComparison.OrdinalIgnoreCase))))
           || exe.Equals("Minecraft.Windows.exe",StringComparison.OrdinalIgnoreCase)
           || (appId??"").StartsWith("Microsoft.MinecraftUWP_",StringComparison.OrdinalIgnoreCase))
             return new("Games","Minecraft");

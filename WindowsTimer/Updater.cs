@@ -14,7 +14,8 @@ namespace WindowsTimer;
 
 internal static class Updater
 {
-    private const string Api="https://api.github.com/repos/yunasc/windows-timer";
+    private const string PrivateApi="https://api.github.com/repos/yunasc/windows-timer";
+    private const string PublicApi="https://api.github.com/repos/yunasc/windows-timer-releases";
     private const string Credential="WindowsTimer.GitHubReleaseRead";
     private static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","updates");
     internal static Version CurrentVersion=>typeof(Updater).Assembly.GetName().Version??new Version(0,0,0,0);
@@ -57,9 +58,13 @@ internal static class Updater
         if(!string.IsNullOrEmpty(typeof(Updater).Assembly.Location))throw new InvalidOperationException("Updates require the published single-file WindowsTimer.exe.");
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=true}){Timeout=TimeSpan.FromMinutes(5)};
         http.DefaultRequestHeaders.UserAgent.ParseAdd("WindowsTimer/"+CurrentVersion);
-        var token=Token();if(!string.IsNullOrEmpty(token))http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);
-        using var meta=await http.GetAsync(Api+"/releases/latest");
-        if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("No accessible release. Private repository requires a read-only GitHub token.");
+        string api=PublicApi;
+        using var publicMeta=await http.GetAsync(PublicApi+"/releases/latest");
+        var token=publicMeta.StatusCode==System.Net.HttpStatusCode.NotFound?Token():null;
+        if(!string.IsNullOrEmpty(token)){api=PrivateApi;http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);}
+        using var privateMeta=api==PrivateApi?await http.GetAsync(PrivateApi+"/releases/latest"):null;
+        var meta=privateMeta??publicMeta;
+        if(meta.StatusCode==System.Net.HttpStatusCode.NotFound)throw new InvalidOperationException("Public update channel is not published yet.");
         meta.EnsureSuccessStatusCode();
         using var doc=JsonDocument.Parse(await meta.Content.ReadAsStringAsync());
         var root=doc.RootElement;
@@ -74,7 +79,7 @@ internal static class Updater
         Directory.CreateDirectory(Root);
         var staged=Path.Combine(Root,"WindowsTimer-"+version.ToString(3)+".exe");
         var temp=staged+".part";
-        using(var req=new HttpRequestMessage(HttpMethod.Get,Api+"/releases/assets/"+asset.GetProperty("id").GetInt64()))
+        using(var req=new HttpRequestMessage(HttpMethod.Get,api==PublicApi?"https://github.com/yunasc/windows-timer-releases/releases/download/v"+version.ToString(3)+"/WindowsTimer.exe":PrivateApi+"/releases/assets/"+asset.GetProperty("id").GetInt64()))
         {
             req.Headers.Accept.ParseAdd("application/octet-stream");
             using var response=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();
