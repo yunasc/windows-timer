@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace WindowsTimer;
+
+internal sealed record GameRule(string Name, string Path, string? JavaArgument = null, string? AppId = null)
+{
+    public override string ToString() => Name;
+}
+internal sealed record SessionRecord(DateTimeOffset Started, DateTimeOffset Ended, string Game, string Mode, double BudgetMinutes, double PlayedMinutes, string Reason);
+internal sealed class ActiveSession
+{
+    public DateTimeOffset Started { get; set; }
+    public GameRule? Game { get; set; }
+    public double BudgetSeconds { get; set; }
+    public double UsedSeconds { get; set; }
+    public string Mode { get; set; } = "Foreground game time";
+    public string Action { get; set; } = "Warn only";
+    public List<string> GamesPlayed { get; set; } = new();
+    public bool Paused { get; set; }
+}
+internal sealed class AppState
+{
+    public string Salt { get; set; } = "";
+    public string Hash { get; set; } = "";
+    public int FailedAttempts { get; set; }
+    public DateTimeOffset RetryAfter { get; set; }
+    public int DailyMinutes { get; set; } = 60;
+    public int WeeklyMinutes { get; set; } = 420;
+    public int SessionMinutes { get; set; } = 60;
+    public string Mode { get; set; } = "Foreground game time";
+    public string Action { get; set; } = "Warn only";
+    public bool Pulse { get; set; }
+    public bool Sound { get; set; } = true;
+    public bool AutoStart { get; set; } = true;
+    public bool LaunchAtLogin { get; set; }
+    public bool AutoUpdate { get; set; } = true;
+    public Dictionary<string, double> OvertimeDays { get; set; } = new();
+    public List<GameRule> Games { get; set; } = new();
+    public Dictionary<string, double> Days { get; set; } = new();
+    public Dictionary<string, double> PerGame { get; set; } = new();
+    public List<SessionRecord> History { get; set; } = new();
+    public ActiveSession? Active { get; set; }
+
+    public void SetPin(string pin)
+    {
+        if (pin.Length < 6 || pin.Length > 12 || !pin.All(char.IsAsciiDigit))
+            throw new ArgumentException("Use 6–12 digits.");
+        var salt = RandomNumberGenerator.GetBytes(32);
+        Salt = Convert.ToBase64String(salt);
+        Hash = Convert.ToBase64String(Derive(pin, salt));
+        FailedAttempts = 0; RetryAfter = default;
+    }
+    private static byte[] Derive(string pin, byte[] salt) =>
+        Rfc2898DeriveBytes.Pbkdf2(pin, salt, 600_000, HashAlgorithmName.SHA256, 32);
+    public bool Verify(string pin, DateTimeOffset now)
+    {
+        if (now < RetryAfter) return false;
+        bool ok = pin.Length <= 12 && CryptographicOperations.FixedTimeEquals(
+            Derive(pin, Convert.FromBase64String(Salt)), Convert.FromBase64String(Hash));
+        if (ok) { FailedAttempts = 0; RetryAfter = default; }
+        else { FailedAttempts++; RetryAfter = now.AddSeconds(Math.Min(300, 2 * Math.Pow(2, Math.Min(FailedAttempts - 1, 8)))); }
+        return ok;
+    }
+    public static DateOnly Monday(DateOnly day) => day.AddDays(-((int)day.DayOfWeek + 6) % 7);
+    public static string Key(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    public double Used(DateOnly day) => Days.GetValueOrDefault(Key(day));
+    public double WeekUsed(DateOnly day) => Enumerable.Range(0, 7).Sum(i => Used(Monday(day).AddDays(i)));
+    public double Left(DateOnly day) => Math.Max(0, Math.Min(DailyMinutes * 60 - Used(day), WeeklyMinutes * 60 - WeekUsed(day)));
+    public double Charge(DateOnly day, string game, double seconds)
+    {
+        double n = Math.Max(0, Math.Min(seconds, Left(day)));
+        Record(day, game, n, false);
+        return n;
+    }
+    public void Record(DateOnly day, string game, double seconds, bool overtime)
+    {
+        if (seconds <= 0) return;
+        Days[Key(day)] = Used(day) + seconds;
+        PerGame[game] = PerGame.GetValueOrDefault(game) + seconds;
+        if (overtime) OvertimeDays[Key(day)] = OvertimeDays.GetValueOrDefault(Key(day)) + seconds;
+    }
+}
+internal sealed class StateStore
+{
+    private readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsTimer", "state.json");
+    public AppState Load()
+    {
+        if (!File.Exists(path)) return new();
+        return JsonSerializer.Deserialize<AppState>(File.ReadAllText(path)) ?? throw new InvalidDataException("Invalid timer state.");
+    }
+    public void Save(AppState state)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + ".tmp";
+        using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(stream, state);
+            stream.Flush(true);
+        }
+        File.Move(tmp, path, true);
+    }
+}

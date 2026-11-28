@@ -1,0 +1,36 @@
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project TimerCore.Tests -c Release
+      - name: Publish versioned executable
+        shell: pwsh
+        run: |
+          $version = "0.0.${{ github.run_number }}"
+          dotnet publish WindowsTimer/WindowsTimer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$version -o release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "v0.0.${{ github.run_number }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          gh release create $tag release/WindowsTimer.exe --target "${{ github.sha }}" --title "Windows Timer $tag" --generate-notes --latest
+          exit $LASTEXITCODE
