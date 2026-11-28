@@ -162,7 +162,7 @@ internal static class GameDiscovery
         }
         AddSteamCandidates(list);
         AddShellApps(list);
-        return list.DistinctBy(x=>x.Path,StringComparer.OrdinalIgnoreCase).OrderBy(x=>x.Name).ToList();
+        return list.DistinctBy(x=>(x.Path.ToUpperInvariant(),x.JavaArgument,x.AppId)).OrderBy(x=>x.Name).ToList();
     }
     private static void AddShellApps(List<GameRule> list)
     {
@@ -187,7 +187,20 @@ internal static class GameDiscovery
         catch(Exception ex) when(ex is COMException or InvalidOperationException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
         finally{Release(items);Release(folder);Release(shell);}
     }
+    internal static List<ActivityFolder> SteamActivityFolders()
+    {
+        var folders=new List<ActivityFolder>();
+        VisitSteamInstalls((name,root)=>folders.Add(new(name,root)));
+        return folders;
+    }
     private static void AddSteamCandidates(List<GameRule> list)
+    {
+        VisitSteamInstalls((name,root)=>{
+            foreach(var exe in Directory.EnumerateFiles(root,"*.exe",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Take(100))
+                list.Add(new(name+" — "+Path.GetFileName(exe),exe));
+        });
+    }
+    private static void VisitSteamInstalls(Action<string,string> visit)
     {
         try
         {
@@ -211,8 +224,7 @@ internal static class GameDiscovery
                     if(string.IsNullOrWhiteSpace(dir)||dir!=Path.GetFileName(dir))continue;
                     var root=Path.Combine(apps,"common",dir);
                     if(!Directory.Exists(root))continue;
-                    foreach(var exe in Directory.EnumerateFiles(root,"*.exe",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Take(100))
-                        list.Add(new((name==""?dir:name)+" — "+Path.GetFileName(exe),exe));
+                    visit(name==""?dir:name,root);
                 }
             }
         }

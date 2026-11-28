@@ -15,6 +15,8 @@ internal sealed class Overlay : Window
     private readonly Border banner;
     private readonly Border[] edges = new Border[4];
     private IntPtr hwnd;
+    internal IntPtr Handle => hwnd;
+    internal bool IsFullScreenNotice { get; private set; }
     private System.Drawing.Rectangle? lastBounds;
 
     internal Overlay()
@@ -39,7 +41,7 @@ internal sealed class Overlay : Window
         };
     }
 
-    internal void Render(Screen screen, string text, bool edge, bool red, bool pulse, TimeSpan now)
+    internal void Render(Screen screen, string text, bool edge, bool red, bool pulse, TimeSpan now, bool finished=false)
     {
         if (!IsVisible) { Show(); lastBounds = null; }
         var b = screen.Bounds;
@@ -48,6 +50,10 @@ internal sealed class Overlay : Window
             Native.SetWindowPos(hwnd, new IntPtr(-1), b.X, b.Y, b.Width, b.Height, 0x10);
             lastBounds = b;
         }
+        IsFullScreenNotice=finished;
+        grid.Background=finished?new SolidColorBrush(Color.FromArgb(224,20,24,32)):Brushes.Transparent;
+        banner.VerticalAlignment=finished?VerticalAlignment.Center:VerticalAlignment.Top;
+        message.FontSize=finished?36:25;
         message.Text = text;
         banner.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         double strength = pulse ? 0.62 + 0.22 * Math.Sin(now.TotalSeconds * Math.PI) : 0.72;
@@ -58,7 +64,7 @@ internal sealed class Overlay : Window
         Point[] ends = { new(0,1), new(0,0), new(1,0), new(0,0) };
         for (int i = 0; i < edges.Length; i++)
         {
-            edges[i].Visibility = edge ? Visibility.Visible : Visibility.Collapsed;
+            edges[i].Visibility = edge&&!finished ? Visibility.Visible : Visibility.Collapsed;
             if (edge) edges[i].Background = new LinearGradientBrush(solid, transparent, starts[i], ends[i]);
         }
     }

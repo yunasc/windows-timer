@@ -7,6 +7,7 @@ using System.Text.Json;
 
 namespace WindowsTimer;
 
+internal sealed record ActivityFolder(string Name,string Path);
 internal sealed record GameRule(string Name, string Path, string? JavaArgument = null, string? AppId = null)
 {
     public override string ToString() => Name;
@@ -39,6 +40,36 @@ internal sealed class AppState
     public bool AutoStart { get; set; } = true;
     public bool LaunchAtLogin { get; set; }
     public bool AutoUpdate { get; set; } = true;
+    public bool TrackActivity { get; set; } = true;
+    public bool EnforceLimits { get; set; } = true;
+    public bool FullScreenEnd { get; set; } = true;
+    public string? SessionHoldDay { get; set; }
+    public string? SessionHoldAction { get; set; }
+    public bool Held(DateOnly day) => SessionHoldDay == Key(day);
+    public bool MayStart(DateOnly day) => EnforceLimits && !Held(day) && Left(day)>0;
+    public void Hold(DateOnly day,string action){SessionHoldDay=Key(day);SessionHoldAction=action;}
+    public void ReleaseHold(){SessionHoldDay=null;SessionHoldAction=null;}
+    public bool TrackYouTube { get; set; } = true;
+    public bool YouTubeBudget { get; set; }
+    public List<ActivityFolder> ActivityFolders { get; set; } = new();
+    public Dictionary<string, Dictionary<string, double>> ActivityDays { get; set; } = new();
+    public void RecordActivity(DateOnly day, string category, string name, double seconds)
+    {
+        if(seconds<=0||!double.IsFinite(seconds))return;
+        if(!ActivityDays.TryGetValue(Key(day),out var values))ActivityDays[Key(day)]=values=new();
+        string key=category+" / "+name;
+        values[key]=values.GetValueOrDefault(key)+seconds;
+    }
+    public Dictionary<string,double> ActivityBetween(DateOnly from,DateOnly to)
+    {
+        var result=new Dictionary<string,double>();
+        foreach(var entry in ActivityDays)
+        {
+            if(string.CompareOrdinal(entry.Key,Key(from))<0||string.CompareOrdinal(entry.Key,Key(to))>0)continue;
+            foreach(var value in entry.Value)result[value.Key]=result.GetValueOrDefault(value.Key)+value.Value;
+        }
+        return result;
+    }
     public Dictionary<string, double> OvertimeDays { get; set; } = new();
     public List<GameRule> Games { get; set; } = new();
     public Dictionary<string, double> Days { get; set; } = new();
@@ -87,7 +118,8 @@ internal sealed class AppState
 }
 internal sealed class StateStore
 {
-    private readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsTimer", "state.json");
+    private readonly string path;
+    internal StateStore(string? file=null){path=file??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowsTimer","state.json");}
     public AppState Load()
     {
         if (!File.Exists(path)) return new();

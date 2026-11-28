@@ -37,3 +37,47 @@ Check(!state.Verify("000000",now)&&state.RetryAfter>now,"PIN backoff");
 Check(!state.Verify("123456",now),"PIN retry blocked");
 Check(state.Verify("123456",now.AddMinutes(6))&&state.FailedAttempts==0,"PIN valid after delay");
 Check(state.Hash!="123456","PIN not plaintext");
+
+// Independent entertainment accounting and classification.
+var folders = new[]{new WindowsTimer.ActivityFolder("Custom engine",System.IO.Path.Combine(System.IO.Path.GetTempPath(),"game-builds"))};
+var custom = System.IO.Path.Combine(folders[0].Path,"debug","engine.exe");
+Check(WindowsTimer.ActivityTracker.Classify(custom,"Test build",null,null,folders,true)?.Name=="Custom engine","custom builds grouped");
+Check(WindowsTimer.ActivityTracker.Classify(folders[0].Path+"-other"+System.IO.Path.DirectorySeparatorChar+"engine.exe","",null,null,folders,true)==null,"folder boundary");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","Minecraft 1.21",null,null,folders,true)?.Name=="Minecraft","Minecraft Java title");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","Custom modpack title",null,null,folders,true,true)?.Name=="Minecraft","Minecraft Java class");
+Check(WindowsTimer.ActivityTracker.Classify("Minecraft.Windows.exe","",null,null,folders,true)?.Name=="Minecraft","Minecraft Bedrock executable");
+Check(WindowsTimer.ActivityTracker.Classify("chrome.exe","Minecraft - YouTube - Google Chrome",null,null,folders,true)?.Category=="Video","YouTube is not Minecraft");
+Check(WindowsTimer.ActivityTracker.Classify("chrome.exe","Minecraft - YouTube",null,null,folders,false)==null,"YouTube opt-out");
+Check(WindowsTimer.ActivityTracker.Classify("javaw.exe","IntelliJ IDEA",null,null,folders,true)==null,"unrelated Java");
+var stats = new WindowsTimer.AppState();
+stats.RecordActivity(monday,"Games","Minecraft",60);
+stats.RecordActivity(monday.AddDays(1),"Video","YouTube",120);
+Check(stats.ActivityBetween(monday,monday.AddDays(6)).Values.Sum()==180&&stats.Used(monday)==0,"passive activity does not spend budget");
+
+Check(WindowsTimer.ActivityTracker.Classify(System.IO.Path.Combine(folders[0].Path,"bf2142-recomp.exe"),"Battlefield 2142",null,null,folders,true)?.Name=="Custom engine","explicit folder overrides generic known game");
+
+var guard=new WindowsTimer.AppState { DailyMinutes=90,WeeklyMinutes=480 };
+Check(guard.MayStart(monday),"session initially permitted");
+guard.Hold(monday,"Close");
+Check(!guard.MayStart(monday)&&guard.Left(monday)>0,"expired session blocks restart even with daily budget");
+guard=System.Text.Json.JsonSerializer.Deserialize<WindowsTimer.AppState>(System.Text.Json.JsonSerializer.Serialize(guard))!;
+Check(!guard.MayStart(monday)&&guard.SessionHoldAction=="Close","session hold survives restart and focus changes");
+guard.ReleaseHold();Check(guard.MayStart(monday),"parent releases session hold");
+guard.Hold(monday,"Warn only");Check(guard.MayStart(monday.AddDays(1)),"session hold resets next day");
+guard.Charge(monday, "Game",90*60);guard.ReleaseHold();Check(!guard.MayStart(monday),"parent hold release cannot override daily cap");
+Check(SessionRules.Stage(301)==OverlayStage.None&&SessionRules.Stage(300)==OverlayStage.Orange,"orange boundary");
+Check(SessionRules.Stage(60)==OverlayStage.Red&&SessionRules.Stage(10)==OverlayStage.Final&&SessionRules.Stage(0)==OverlayStage.Finished,"red pulse finish boundaries");
+Check(SessionRules.Crossed(301,299,3600)==Warning.FiveMinutes&&SessionRules.Crossed(61,59,3600)==Warning.OneMinute,"production warning transitions");
+Check(SessionRules.Crossed(1000,9,3600)==Warning.TenSeconds&&SessionRules.Crossed(9,0,3600)==Warning.Expired,"production delayed tick and expiry");
+Check(!SessionRules.ChargeSample(true,false,0.25,false)&&!SessionRules.ChargeSample(false,true,0.25,false),"focus changes do not charge");
+Check(!SessionRules.ChargeSample(true,true,20,false)&&SessionRules.ChargeSample(true,true,20,true),"ambiguous foreground gap vs manual");
+Check(SessionRules.CanApplyUpdate(false,false,false)&&!SessionRules.CanApplyUpdate(true,false,false)&&!SessionRules.CanApplyUpdate(false,true,false)&&!SessionRules.CanApplyUpdate(false,false,true),"update idle gate");
+string metadata(string tag,string digest,long size)=>System.Text.Json.JsonSerializer.Serialize(new{tag_name=tag,assets=new[]{new{name="WindowsTimer.exe",digest,size}}});
+string goodHash="sha256:"+new string('a',64);
+Check(ReleaseInfo.Parse(metadata("v0.0.2",goodHash,100),new Version(0,0,1,0))?.Version==new Version(0,0,2,0),"new release version");
+Check(ReleaseInfo.Parse(metadata("v0.0.1",goodHash,100),new Version(0,0,1,0))==null&&ReleaseInfo.Parse(metadata("v0.0.1",goodHash,100),new Version(0,0,2,0))==null,"no downgrade or same version");
+void Reject(string json,string label){try{ReleaseInfo.Parse(json,new Version(0,0,1,0));throw new Exception(label);}catch(System.IO.InvalidDataException){Check(true,label);}}
+Reject(metadata("v0.0.2","sha256:bad",100),"reject bad release digest");
+Reject(metadata("v0.0.2",goodHash,0),"reject empty release");
+Reject(metadata("v0.0.2",goodHash,300000001),"reject oversize release");
+Reject(metadata("v0.0.2-beta",goodHash,100),"reject invalid release version");
