@@ -101,9 +101,11 @@ internal sealed partial class Dashboard
         "Force terminate"=>"Force the game to quit (can lose progress)",
         var other=>other??"",
     };
+    private readonly TextBlock shortcutHint=new(),finishingHint=new(),outcomes=new();
     private static string ResultText(object? value)=>(value as string) switch
     {
         string s when s.StartsWith("Expired",StringComparison.Ordinal)=>"Time ran out",
+        "Finished early"=>"Ended by player",
         "Limits disabled by parent"=>"Limits turned off",
         var other=>other??"",
     };
@@ -200,7 +202,7 @@ internal sealed partial class Dashboard
         countdown.FontSize=72;countdown.HorizontalAlignment=HorizontalAlignment.Center;countdown.Margin=new Thickness(0,6,0,0);
         sessionDetail.Foreground=Muted;sessionDetail.FontSize=14;sessionDetail.TextWrapping=TextWrapping.Wrap;sessionDetail.TextAlignment=TextAlignment.Center;sessionDetail.Margin=new Thickness(0,0,0,16);
         startButton=Button("Start session",StartChosen,true);startButton.MinWidth=150;startButton.MinHeight=40;
-        finishButton=Button("Finish early",()=>Finish("Finished early"));finishButton.MinWidth=150;finishButton.MinHeight=40;
+        finishButton=Button("I’m done",FinishVoluntarily);finishButton.MinWidth=150;finishButton.MinHeight=40;
         games.SelectionChanged+=(_,_)=>UpdateSessionView();games.MinWidth=240;games.MinHeight=40;
         HumanItems(length,x=>x is int m?Duration(m*60):"");length.MinWidth=120;length.MinHeight=40;
         length.SelectionChanged+=(_,_)=>UpdateSessionView();
@@ -208,7 +210,9 @@ internal sealed partial class Dashboard
         var gameCaption=Label("Game",13,Muted);
         var lengthCaption=Label("for",13,Muted);
         var controls=Row(gameCaption,games,lengthCaption,length,startButton,finishButton);controls.HorizontalAlignment=HorizontalAlignment.Center;controls.Margin=new Thickness(0);
-        var hero=Section(Stack(statePill,countdown,sessionDetail,progress,controls));hero.Padding=new Thickness(24,26,24,20);
+        finishingHint.Foreground=Muted;finishingHint.FontSize=13;finishingHint.TextWrapping=TextWrapping.Wrap;finishingHint.TextAlignment=TextAlignment.Center;finishingHint.Margin=new Thickness(0,10,0,0);
+        shortcutHint.Foreground=Muted;shortcutHint.FontSize=12;shortcutHint.TextWrapping=TextWrapping.Wrap;shortcutHint.TextAlignment=TextAlignment.Center;shortcutHint.Margin=new Thickness(0,8,0,0);UpdateShortcutHint();
+        var hero=Section(Stack(statePill,countdown,sessionDetail,progress,controls,finishingHint,shortcutHint));hero.Padding=new Thickness(24,26,24,20);
         var today=BudgetColumn("Today",dayValue,dayUsed,dayProgress);var week=BudgetColumn("This week",weekValue,weekUsed,weekProgress);
         overtimeValue.Foreground=Muted;overtimeValue.FontSize=13;overtimeValue.Margin=new Thickness(0,16,0,0);overtimeValue.TextWrapping=TextWrapping.Wrap;
         return Stack(hero,Card("Time left",null,Pair(today,week),overtimeValue));
@@ -245,6 +249,7 @@ internal sealed partial class Dashboard
             Card("Apps this week",null,activityRows),
             Card("Session time by day","Time counted inside sessions this week. A full bar means the daily limit.",weekBars),
             Card("Play time by game","Everything recorded since the app was set up.",gameRows),
+            Card("How sessions ended","All sessions this week. A limit reached is not proof the game was forcibly closed.",outcomes),
             Card("Recent sessions","The latest 100 sessions.",history));
     }
     private UIElement Gate(Border gate,string title,string detail)
@@ -274,7 +279,8 @@ internal sealed partial class Dashboard
         var actions=Row(Button("Save changes",SaveSettings,true),Button("Change PIN…",ChangePin),Button("Lock now",LockParent));actions.Margin=new Thickness(0,0,0,8);
         parentPanel.Children.Add(actions);
         parentPanel.Children.Add(Card("Time limits","The day and week limits both apply, and whichever has less time left wins.",enforceLimits,limitFields,Field("Count play time",mode),Field("When time runs out",action),auto));
-        parentPanel.Children.Add(Card("Warnings","Reminders come at half time and 10, 5 and 1 minute before the end. They never take focus from the game.",sound,pulse,fullEnd));
+        HumanItems(finishing,x=>x is int m?m==0?"No reserve":MinutesText(m):"");
+        parentPanel.Children.Add(Card("Ending a session","Calm mode uses brief, quiet reminders and a finishing allowance inside the agreed time. No ticking overlay, red edges or dimming. Changes apply to the next session.",calm,Field("Finishing allowance",finishing),Note("Classic mode only:"),sound,pulse,fullEnd));
         parentPanel.Children.Add(Card("Activity statistics","Counts time in games and videos, even without a session. Nothing leaves this PC.",trackActivity,trackYouTube,youtubeBudget));
         parentPanel.Children.Add(Card("Current session","Extra time always stays within today's and this week's limits.",Row(Button("Allow another session",ReleaseHold),Button("Pause or resume",TogglePause),Button("Add 5 minutes",Extend))));
         parentPanel.Children.Add(Card("App","Version "+Updater.CurrentVersion.ToString(3),login,autoUpdate,Row(Button("Check for updates",()=>CheckUpdates(true)),Styled("Quit Windows Timer",Exit,"DangerButton"))));
@@ -286,6 +292,7 @@ internal sealed partial class Dashboard
         else gameDetails.Text="No game selected.";
     }
     private void SetPill(string text,Brush ink,Brush back){sessionLabel.Text=text;sessionLabel.Foreground=ink;statePill.Background=back;}
+    private void UpdateShortcutHint(){shortcutHint.Text=(peekRegistered||smokeMode?"Ctrl+Alt+T: check time. ":"Check time from the tray. ")+(finishRegistered||smokeMode?"Ctrl+Alt+F: finish after saving.":"Finish from the timer or tray.");}
     private void UpdateSessionView(bool? charging=null)
     {
         if(startButton==null)return;
@@ -299,16 +306,20 @@ internal sealed partial class Dashboard
         double remaining=a==null?Math.Min(ChosenMinutes()*60,state.Left(day)):SessionRules.EffectiveRemaining(a.BudgetSeconds,a.UsedSeconds,state.Left(day));
         countdown.Text=!state.EnforceLimits?"—":a==null&&held?"00:00":Format(remaining);
         progress.Value=a==null?0:Math.Clamp(a.UsedSeconds/a.BudgetSeconds,0,1);
-        countdown.Foreground=a!=null&&remaining<=60?DangerInk:a!=null&&remaining<=300?WarningInk:Ink;
+        countdown.Foreground=a!=null&&!a.CalmMode&&remaining<=60?DangerInk:a!=null&&!a.CalmMode&&remaining<=300?WarningInk:Ink;
+        double reserve=a?.FinishingReserveSeconds??(state.CalmMode?SessionRules.FinishingReserve(remaining,state.FinishingMinutes):0);
+        finishingHint.Text=held&&a==null?"":reserve>0?(a?.FinishingStarted==true?"Finishing allowance used: "+Duration(a.FinishingUsedSeconds)+" of "+Duration(reserve):"Includes "+Duration(reserve)+" to finish and save. No extra time is added."):"";
+        finishingHint.Visibility=string.IsNullOrEmpty(finishingHint.Text)?Visibility.Collapsed:Visibility.Visible;
         if(!state.EnforceLimits)SetPill("Tracking only",Muted,NeutralSoft);
         else if(a!=null&&a.Paused)SetPill("Paused",WarningInk,WarningSoft);
+        else if(a!=null&&a.FinishingStarted)SetPill("Finishing up",Accent,AccentSoft);
         else if(a!=null&&charging==true)SetPill("Playing",Accent,AccentSoft);
         else if(a!=null)SetPill("Waiting for a game",WarningInk,WarningSoft);
         else if(held)SetPill("Done for now",Muted,NeutralSoft);
         else SetPill("Ready",GoodInk,GoodSoft);
         if(!state.EnforceLimits)sessionDetail.Text="Time limits are off. Activity can still be recorded.";
         else if(a!=null)sessionDetail.Text=a.Paused?"A parent paused this session.":charging==true?"Play time is counting.":"Time counts only while an approved game is on screen.";
-        else if(held)sessionDetail.Text=state.Left(day)<=0?"No play time left for today or this week.":"This session is over. A parent can start another one with the PIN.";
+        else if(held)sessionDetail.Text="Done for now. "+NextPlayText(day);
         else if(string.IsNullOrEmpty(state.Hash))sessionDetail.Text="A parent needs to set up a PIN first.";
         else if(game==null&&state.Mode!="Manual timer")sessionDetail.Text="A parent needs to add a game first.";
         else sessionDetail.Text="The next session can last "+Duration(remaining)+(ChosenMinutes()>state.SessionMinutes?". Longer than usual, so it needs the parent PIN.":state.AutoStart?". It starts by itself when an approved game opens.":". Pick a game and press Start.");
@@ -331,6 +342,9 @@ internal sealed partial class Dashboard
     {
         activityDay.Text=Duration(day.Values.Sum());activityWeek.Text=Duration(week.Values.Sum());
         PopulateRows(activityRows,week,"Nothing recorded this week yet.");
+        var records=state.History.Where(h=>DateOnly.FromDateTime(h.Ended.LocalDateTime)>=AppState.Monday(Today())).ToArray();
+        int voluntary=records.Count(h=>SessionRules.EndKind(h.Reason)==SessionEnd.Voluntary), expired=records.Count(h=>SessionRules.EndKind(h.Reason)==SessionEnd.LimitReached), enforced=records.Count(h=>SessionRules.EnforcementRequested(h.Reason));
+        outcomes.Text=$"Ended by player: {voluntary}\nTime limit reached: {expired} (enforcement configured: {enforced})\nOther: {records.Length-voluntary-expired}\nFinishing time used: {Duration(records.Sum(h=>h.FinishingUsedSeconds))}";outcomes.TextWrapping=TextWrapping.Wrap;
     }
     private void UpdateBudgetView()
     {

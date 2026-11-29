@@ -7,7 +7,7 @@ A Windows gaming timer and entertainment activity tracker for families and anyon
 ## What it does
 
 - **Game time:** count time in the foreground game or run a regular countdown.
-- **Gentle reminders:** half-time notice, orange screen edges at five minutes, red at one minute, optional final pulse and a full-screen time-up notice.
+- **Calm sessions:** brief quiet reminders, a bounded finishing allowance within the agreed time, on-demand time check (Ctrl+Alt+T), voluntary ending and local session outcome statistics.
 - **Family limits:** daily, weekly and session budgets, parent PIN, session recovery, and configurable actions when time runs out.
 - **Activity statistics:** track games, including Minecraft, Roblox, Steam titles and custom builds, even without a timer. Optionally estimate YouTube activity.
 - **Convenience:** system tray, optional Windows startup and automatic updates.
