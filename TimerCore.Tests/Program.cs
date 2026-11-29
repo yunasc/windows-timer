@@ -145,3 +145,17 @@ var arranged=WindowsTimer.GamePicker.Arrange(new WindowsTimer.GameCandidate[]{
     new(new("Roblox again","R.EXE"),WindowsTimer.GamePicker.Other,"")});
 Check(string.Join(",",arranged.Select(x=>x.Rule.Name))=="Roblox,Minecraft: Java Edition,Alpha,Zoo","groups in order, Minecraft first among games, duplicates dropped");
 Check(WindowsTimer.GamePicker.Search(arranged,"steam").Single().Rule.Name=="Alpha"&&WindowsTimer.GamePicker.Search(arranged,"  ").Length==4,"search by name or hint");
+
+Check(SessionRules.FinishingReserve(3600,5)==300&&SessionRules.FinishingReserve(60,5)==20&&SessionRules.FinishingReserve(3600,0)==0,"reserve bounded by session and settings");
+var calmSession=new WindowsTimer.ActiveSession{CalmMode=true,BudgetSeconds=3600,FinishingReserveSeconds=300};
+Check(calmSession.AdvanceCalm(900,1)==CalmReminder.Plan&&calmSession.AdvanceCalm(899,1)==CalmReminder.None,"one planning cue");
+Check(calmSession.AdvanceCalm(299,2)==CalmReminder.Finish&&calmSession.FinishingUsedSeconds==1,"charge only portion inside reserve");
+calmSession.AdvanceCalm(289,10);
+calmSession=System.Text.Json.JsonSerializer.Deserialize<WindowsTimer.ActiveSession>(System.Text.Json.JsonSerializer.Serialize(calmSession))!;
+Check(calmSession.FinishingStarted&&calmSession.PlanningShown&&calmSession.FinishingUsedSeconds==11,"calm phase and used reserve persist");
+calmSession.BudgetSeconds+=300;
+Check(calmSession.AdvanceCalm(588,1)==CalmReminder.None&&calmSession.FinishingUsedSeconds==12,"parent extension does not reset reserve");
+calmSession.AdvanceCalm(0,600);
+Check(calmSession.FinishingUsedSeconds==300,"reserve usage bounded");
+Check(SessionRules.EndKind("Finished early")==SessionEnd.Voluntary&&SessionRules.EndKind("Expired: Warn only")==SessionEnd.LimitReached&&!SessionRules.EnforcementRequested("Expired: Warn only")&&SessionRules.EnforcementRequested("Expired: Close")&&SessionRules.EndKind("Limits disabled by parent")==SessionEnd.Other,"honest ending categories including legacy history");
+Check(new WindowsTimer.AppState().CalmMode&&new WindowsTimer.AppState().FinishingMinutes==5,"calm default for new sessions");

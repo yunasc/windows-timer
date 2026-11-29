@@ -17,6 +17,8 @@ internal sealed class Overlay : Window
     private IntPtr hwnd;
     internal IntPtr Handle => hwnd;
     internal bool IsFullScreenNotice { get; private set; }
+    internal string VisibleText=>message.Text;
+    internal bool HasEdges=>edges[0].Visibility==Visibility.Visible;
     private System.Drawing.Rectangle? lastBounds;
     private static readonly SolidColorBrush FinishedBrush=FrozenFill();
     private readonly LinearGradientBrush[][] edgeBrushes={MakeEdges(Color.FromRgb(255,158,36)),MakeEdges(Color.FromRgb(235,60,65))};
@@ -49,7 +51,7 @@ internal sealed class Overlay : Window
         };
     }
 
-    internal void Render(Screen screen, string text, bool edge, bool red, bool pulse, TimeSpan now, bool finished=false)
+    internal void Render(Screen screen, string text, bool edge, bool red, bool pulse, TimeSpan now, bool finished=false,bool quiet=false)
     {
         if (!IsVisible) { Show(); lastBounds = null; }
         var b = screen.Bounds;
@@ -61,7 +63,10 @@ internal sealed class Overlay : Window
         IsFullScreenNotice=finished;
         grid.Background=finished?FinishedBrush:Brushes.Transparent;
         banner.VerticalAlignment=finished?VerticalAlignment.Center:VerticalAlignment.Top;
-        message.FontSize=finished?36:25;
+        banner.HorizontalAlignment=quiet?System.Windows.HorizontalAlignment.Right:System.Windows.HorizontalAlignment.Center;
+        banner.Margin=quiet?new Thickness(0,20,20,0):new Thickness(0,20,0,0);
+        message.FontSize=quiet?18:finished?36:25;
+        message.TextWrapping=TextWrapping.Wrap;message.MaxWidth=quiet?360:800;
         message.Text = text;
         banner.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         double strength = pulse ? 0.62 + 0.22 * Math.Sin(now.TotalSeconds * Math.PI) : 0.72;

@@ -69,9 +69,13 @@ internal static class WindowsSmoke
                 Check(GameDiscovery.Matches(rule,game)&&!GameDiscovery.Matches(rule,unrelated),"exact process identity");
                 Check(GameDiscovery.ActForeground(rule,"Close",unrelatedWindow).StartsWith("Action failed")&&!unrelated.HasExited,"foreground action rejects unrelated window");
                 var sessionStore=new StateStore(Path.Combine(temp,"session.json"));
-                var sessionState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
+                var sessionState=new AppState{AutoStart=false,AutoUpdate=false,Sound=false,CalmMode=false,SessionMinutes=1,DailyMinutes=90,Action="Warn only"};
                 sessionState.SetPin("123456");sessionState.Games.Add(rule);sessionStore.Save(sessionState);
                 new Dashboard(sessionStore,true).RunSessionSmoke(rule,gameWindow,unrelatedWindow,Check,Path.Combine(Path.GetDirectoryName(Path.GetFullPath(log))!,"ui-preview"));
+                var calmStore=new StateStore(Path.Combine(temp,"calm.json"));
+                var calmState=new AppState{AutoStart=false,AutoUpdate=false,SessionMinutes=1,DailyMinutes=90};calmState.SetPin("123456");calmState.Games.Add(rule);calmStore.Save(calmState);
+                new Dashboard(calmStore,true).RunCalmSmoke(rule,gameWindow,unrelatedWindow,Check);
+                new Dashboard(calmStore,true).RunCalmRestartSmoke(gameWindow,Check);
                 GameDiscovery.Act(rule,"Minimize");
                 Check(System.Threading.SpinWait.SpinUntil(()=>IsIconic(gameWindow),5000),"real game window minimized");
                 GameDiscovery.Act(rule,"Close");

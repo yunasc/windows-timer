@@ -12,7 +12,7 @@ internal sealed record GameRule(string Name, string Path, string? JavaArgument =
 {
     public override string ToString() => Name;
 }
-internal sealed record SessionRecord(DateTimeOffset Started, DateTimeOffset Ended, string Game, string Mode, double BudgetMinutes, double PlayedMinutes, string Reason);
+internal sealed record SessionRecord(DateTimeOffset Started, DateTimeOffset Ended, string Game, string Mode, double BudgetMinutes, double PlayedMinutes, string Reason, double FinishingReserveSeconds=0, double FinishingUsedSeconds=0);
 internal sealed class ActiveSession
 {
     public DateTimeOffset Started { get; set; }
@@ -23,6 +23,24 @@ internal sealed class ActiveSession
     public string Action { get; set; } = "Warn only";
     public List<string> GamesPlayed { get; set; } = new();
     public bool Paused { get; set; }
+    public bool CalmMode { get; set; }
+    public double FinishingReserveSeconds { get; set; }
+    public double FinishingUsedSeconds { get; set; }
+    public bool FinishingStarted { get; set; }
+    public bool PlanningShown { get; set; }
+    public WindowsTimer.Core.CalmReminder AdvanceCalm(double remaining,double charged)
+    {
+        if(!CalmMode)return WindowsTimer.Core.CalmReminder.None;
+        var reminder=WindowsTimer.Core.SessionRules.CalmCue(BudgetSeconds,remaining,FinishingReserveSeconds,PlanningShown,FinishingStarted);
+        if(reminder==WindowsTimer.Core.CalmReminder.Plan)PlanningShown=true;
+        if(reminder==WindowsTimer.Core.CalmReminder.Finish)
+        {
+            FinishingStarted=true;PlanningShown=true;
+            charged=Math.Min(charged,Math.Max(0,FinishingReserveSeconds-remaining));
+        }
+        if(FinishingStarted)FinishingUsedSeconds=Math.Clamp(FinishingUsedSeconds+Math.Max(0,charged),0,FinishingReserveSeconds);
+        return reminder;
+    }
 }
 internal sealed class AppState
 {
@@ -35,6 +53,8 @@ internal sealed class AppState
     public int SessionMinutes { get; set; } = 60;
     public string Mode { get; set; } = "Foreground game time";
     public string Action { get; set; } = "Warn only";
+    public bool CalmMode { get; set; } = true;
+    public int FinishingMinutes { get; set; } = 5;
     public bool Pulse { get; set; }
     public bool Sound { get; set; } = true;
     public bool AutoStart { get; set; } = true;
@@ -45,10 +65,11 @@ internal sealed class AppState
     public bool FullScreenEnd { get; set; } = true;
     public string? SessionHoldDay { get; set; }
     public string? SessionHoldAction { get; set; }
+    public bool? SessionHoldCalm { get; set; }
     public bool Held(DateOnly day) => SessionHoldDay == Key(day);
     public bool MayStart(DateOnly day) => EnforceLimits && !Held(day) && Left(day)>0;
-    public void Hold(DateOnly day,string action){SessionHoldDay=Key(day);SessionHoldAction=action;}
-    public void ReleaseHold(){SessionHoldDay=null;SessionHoldAction=null;}
+    public void Hold(DateOnly day,string action,bool? calm=null){SessionHoldDay=Key(day);SessionHoldAction=action;SessionHoldCalm=calm;}
+    public void ReleaseHold(){SessionHoldDay=null;SessionHoldAction=null;SessionHoldCalm=null;}
     public bool TrackYouTube { get; set; } = true;
     public bool YouTubeBudget { get; set; }
     public List<ActivityFolder> ActivityFolders { get; set; } = new();
@@ -165,6 +186,8 @@ internal sealed class StateStore
             throw new InvalidDataException("Invalid state fields.");
         if((state.Hash.Length==0)!=(state.Salt.Length==0)||state.Hash.Length>0&&(Convert.FromBase64String(state.Hash).Length!=32||Convert.FromBase64String(state.Salt).Length!=32))
             throw new InvalidDataException("Invalid PIN data.");
+        if(state.FinishingMinutes is <0 or >15)throw new InvalidDataException("Invalid finishing allowance.");
+        if(state.Active is {} active&&(!double.IsFinite(active.FinishingReserveSeconds)||!double.IsFinite(active.FinishingUsedSeconds)||active.FinishingReserveSeconds<0||active.FinishingReserveSeconds>900||active.FinishingUsedSeconds<0||active.FinishingUsedSeconds>active.FinishingReserveSeconds))throw new InvalidDataException("Invalid finishing reserve.");
         return state;
     }
     public void Save(AppState state,bool refreshBackup=false)
